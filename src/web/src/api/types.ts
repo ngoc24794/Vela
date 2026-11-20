@@ -114,6 +114,12 @@ export interface ClusterNode {
   addresses?: { type: string; address: string }[];
   cpuCapacity?: string;
   memCapacity?: string;
+  podsCapacity?: number | null;
+  allocatable?: {
+    cpu?: string;
+    memoryBytes?: number;
+    pods?: number | null;
+  };
 }
 
 export interface PodContainer {
@@ -135,6 +141,9 @@ export interface PodItem {
   restarts: number;
   node: string;
   ip: string;
+  hostIP?: string;
+  qosClass?: string;
+  serviceAccount?: string;
   age: string;
   createdAt?: string;
   resourceVersion?: string;
@@ -172,6 +181,9 @@ export interface DeploymentItem {
   resourceVersion?: string;
   generation?: number;
   labels?: Record<string, string>;
+  strategy?: string;
+  selector?: Record<string, string>;
+  conditions?: { type: string; status: string; reason?: string; message?: string }[];
   revisions: DeploymentRevision[];
   yaml: string;
 }
@@ -199,6 +211,8 @@ export interface IngressItem {
   age: string;
   createdAt?: string;
   resourceVersion?: string;
+  labels?: Record<string, string>;
+  annotations?: Record<string, string>;
   rules: { host: string; path: string; pathType: string; service: string; port: number | string }[];
 }
 
@@ -213,20 +227,118 @@ export interface ConfigMapItem {
   usedByPods: string[];
   data: Record<string, string>;
   binaryKeys?: string[];
+  keyCount?: number;
+  keys?: string[];
+}
+
+export interface SecretTlsSummary {
+  subject: string;
+  issuer?: string | null;
+  notBefore: string;
+  notAfter: string;
+  subjectAlternativeNames: string[];
+  daysLeft: number;
+}
+
+export interface TlsInspectRequest {
+  tlsCrt?: string;
+  tlsKey?: string;
+  caCrt?: string;
+  pfxBase64?: string;
+  pfxPassword?: string;
+}
+
+export interface TlsInspectResponse {
+  valid: boolean;
+  keyPairMatch: boolean;
+  keyAlgorithm: string;
+  chainCount: number;
+  subject: string;
+  issuer: string;
+  notBefore: string;
+  notAfter: string;
+  daysLeft: number;
+  subjectAlternativeNames: string[];
+  warnings: string[];
+  error?: string | null;
+  extractedTlsCrt?: string | null;
+  extractedTlsKey?: string | null;
+}
+
+export interface RenewTlsSecretRequest {
+  tlsCrt?: string;
+  tlsKey?: string;
+  caCrt?: string;
+  pfxBase64?: string;
+  pfxPassword?: string;
+  resourceVersion?: string;
+}
+
+export interface CertManagerIssuer {
+  name: string;
+  namespace?: string;
+  kind: "ClusterIssuer" | "Issuer" | string;
+  ready: boolean;
+  statusMessage?: string | null;
+}
+
+export interface CertManagerStatus {
+  installed: boolean;
+  clusterIssuers: CertManagerIssuer[];
+  issuers: CertManagerIssuer[];
+}
+
+export interface CertManagerCertificate {
+  name: string;
+  namespace: string;
+  secretName: string;
+  issuerName: string;
+  issuerKind: "ClusterIssuer" | "Issuer" | string;
+  dnsNames: string[];
+  ready: boolean;
+  issuing: boolean;
+  statusMessage?: string | null;
+  notAfter?: string | null;
+  renewalTime?: string | null;
+  challengeError?: string | null;
+}
+
+export interface UpsertCertManagerCertificateRequest {
+  name: string;
+  secretName: string;
+  issuerName: string;
+  issuerKind: "ClusterIssuer" | "Issuer" | string;
+  dnsNames: string[];
+  attachIngressName?: string | null;
+}
+
+export interface SecretUpsertOptions {
+  annotations?: Record<string, string>;
+  immutable?: boolean;
+  dockerRegistry?: {
+    server: string;
+    username: string;
+    password: string;
+    email?: string;
+  };
 }
 
 export interface SecretItem {
   name: string;
   ns: string;
   type: string;
+  immutable?: boolean;
+  annotations?: Record<string, string>;
   age: string;
   createdAt?: string;
   resourceVersion?: string;
   certDaysLeft: number | null;
   certCn?: string;
+  tlsSummary?: SecretTlsSummary | null;
   usedByPods: string[];
   data: Record<string, string>;
   keySizes?: Record<string, number>;
+  keyCount?: number;
 }
 
 export interface ResourceYamlResult {

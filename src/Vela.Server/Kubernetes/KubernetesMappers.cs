@@ -32,23 +32,34 @@ public static class KubernetesMappers
             .Where(r => !string.IsNullOrEmpty(r))
             .ToArray();
 
+        var addresses = (node.Status?.Addresses ?? [])
+            .Select(a => new { type = a.Type, address = a.Address })
+            .ToArray();
+        var internalIP = node.Status?.Addresses?
+            .FirstOrDefault(a => string.Equals(a.Type, "InternalIP", StringComparison.Ordinal))
+            ?.Address;
+
         return new
         {
             name = node.Metadata?.Name ?? string.Empty,
             status,
             roles = roles.Length == 0 ? ["worker"] : roles,
+            internalIP,
+            addresses,
             kubeletVersion = node.Status?.NodeInfo?.KubeletVersion ?? string.Empty,
             osImage = node.Status?.NodeInfo?.OsImage ?? string.Empty,
             containerRuntimeVersion = node.Status?.NodeInfo?.ContainerRuntimeVersion ?? string.Empty,
             capacity = new
             {
                 cpu = ParseCpuCores(node.Status?.Capacity, "cpu"),
-                memoryBytes = ParseMemoryBytes(node.Status?.Capacity, "memory")
+                memoryBytes = ParseMemoryBytes(node.Status?.Capacity, "memory"),
+                pods = ParsePodsCount(node.Status?.Capacity, "pods")
             },
             allocatable = new
             {
                 cpu = ParseCpuCores(node.Status?.Allocatable, "cpu"),
-                memoryBytes = ParseMemoryBytes(node.Status?.Allocatable, "memory")
+                memoryBytes = ParseMemoryBytes(node.Status?.Allocatable, "memory"),
+                pods = ParsePodsCount(node.Status?.Allocatable, "pods")
             },
             usage = (object?)null, // Metrics server out of MVP scope
             conditions = (node.Status?.Conditions ?? []).Select(c => new
@@ -129,8 +140,15 @@ public static class KubernetesMappers
         {
             summary,
             hostIP = pod.Status?.HostIP,
+            startTime = pod.Status?.StartTime,
             qosClass = pod.Status?.QosClass,
             serviceAccountName = pod.Spec?.ServiceAccountName,
+            ownerReferences = (pod.Metadata?.OwnerReferences ?? []).Select(o => new
+            {
+                kind = o.Kind,
+                name = o.Name,
+                uid = o.Uid
+            }),
             labels = pod.Metadata?.Labels ?? new Dictionary<string, string>(),
             annotations = pod.Metadata?.Annotations ?? new Dictionary<string, string>(),
             containers = (pod.Spec?.Containers ?? []).Select(c => new
@@ -423,5 +441,21 @@ public static class KubernetesMappers
         }
 
         return long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var raw) ? raw : 0;
+    }
+
+    public static int? ParsePodsCount(IDictionary<string, ResourceQuantity>? map, string key = "pods")
+    {
+        if (map is null || !map.TryGetValue(key, out var qty))
+        {
+            return null;
+        }
+
+        var s = qty.ToString().Trim();
+        if (string.IsNullOrEmpty(s))
+        {
+            return null;
+        }
+
+        return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) ? count : null;
     }
 }

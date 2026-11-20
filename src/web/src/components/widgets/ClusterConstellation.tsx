@@ -1,5 +1,7 @@
 import * as React from "react";
+import { useTranslation } from "react-i18next";
 import type { ClusterNode, PodItem } from "@/api/types";
+import { useAppStore } from "@/store/useAppStore";
 
 export interface ClusterConstellationProps {
   pods: PodItem[];
@@ -8,13 +10,43 @@ export interface ClusterConstellationProps {
   onSelectNode: (name: string) => void;
 }
 
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let trimmed = text;
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return `${trimmed}…`;
+}
+
 export function ClusterConstellation({ pods, nodes, onSelectPod, onSelectNode }: ClusterConstellationProps) {
+  const { t } = useTranslation();
+  const theme = useAppStore((s) => s.theme);
+  const isLight = theme === "light";
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const [nsFilter, setNsFilter] = React.useState("ALL");
   const [zoom, setZoom] = React.useState(1);
   const [hoverInfo, setHoverInfo] = React.useState<{ x: number; y: number; title: string; sub: string } | null>(null);
   const panRef = React.useRef({ x: 0, y: 0, dragging: false, lx: 0, ly: 0 });
   const hitTargetsRef = React.useRef<{ x: number; y: number; r: number; kind: "node" | "pod"; name: string; sub: string }[]>([]);
+
+  const nsPills = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of pods) {
+      counts.set(p.ns, (counts.get(p.ns) || 0) + 1);
+    }
+    const top = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([ns]) => ns);
+    return ["ALL", ...top];
+  }, [pods]);
+
+  React.useEffect(() => {
+    if (nsFilter !== "ALL" && !nsPills.includes(nsFilter)) {
+      setNsFilter("ALL");
+    }
+  }, [nsFilter, nsPills]);
 
   React.useEffect(() => {
     const canvas = canvasRef.current;
@@ -62,16 +94,24 @@ export function ClusterConstellation({ pods, nodes, onSelectPod, onSelectNode }:
       ctx.translate(w / 2 + panRef.current.x, h / 2 + panRef.current.y);
       ctx.scale(zoom, zoom);
 
-      const coreNodes = nodes.slice(0, 3);
-      const spacing = Math.min(220, w * 0.28);
-      const nodePos = coreNodes.map((n, idx) => ({
-        node: n,
-        x: (idx - 1) * spacing,
-        y: idx === 1 ? -14 : 14
-      }));
+      const count = nodes.length;
+      const cols = count <= 3 ? Math.max(1, count) : count <= 4 ? 2 : count <= 6 ? 3 : Math.min(4, Math.ceil(Math.sqrt(count)));
+      const rows = Math.max(1, Math.ceil(count / cols));
+      const spacingX = Math.min(200, Math.max(125, (w - 80) / cols));
+      const spacingY = Math.min(145, Math.max(108, (h - 90) / rows));
+      const hexR = rows > 1 ? 30 : 34;
+
+      const nodePos = nodes.map((n, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const itemsInRow = row === rows - 1 ? count - row * cols : cols;
+        const x = (col - (itemsInRow - 1) / 2) * spacingX;
+        const y = (row - (rows - 1) / 2) * spacingY + (rows === 1 && count === 3 ? (idx === 1 ? -14 : 14) : 0);
+        return { node: n, x, y };
+      });
 
       // Connect nodes
-      ctx.strokeStyle = "rgba(34, 211, 238, 0.16)";
+      ctx.strokeStyle = isLight ? "rgba(3, 105, 161, 0.25)" : "rgba(34, 211, 238, 0.16)";
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       nodePos.forEach((p, idx) => {
@@ -82,46 +122,75 @@ export function ClusterConstellation({ pods, nodes, onSelectPod, onSelectNode }:
       ctx.setLineDash([]);
 
       const targets: typeof hitTargetsRef.current = [];
+      const metricsNaLabel = t("topology.metricsNA");
+      const hexFill = isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(11, 17, 32, 0.88)";
+      const nameColor = isLight ? "#0f172a" : "#f1f5f9";
+      const subColor = isLight ? "#475569" : "#94a3b8";
 
       nodePos.forEach((np) => {
         const cpuVal = np.node.cpu;
-        const color = cpuVal !== null && cpuVal > 70 ? "#fbbf24" : "#22d3ee";
+        const color =
+          cpuVal !== null && cpuVal > 70
+            ? isLight
+              ? "#d97706"
+              : "#fbbf24"
+            : isLight
+              ? "#0369a1"
+              : "#22d3ee";
+        const orbitR = rows > 1 ? 58 : 76;
         // Orbit ring
         ctx.beginPath();
-        ctx.arc(np.x, np.y, 76, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+        ctx.arc(np.x, np.y, orbitR, 0, Math.PI * 2);
+        ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(148, 163, 184, 0.12)";
         ctx.lineWidth = 1;
         ctx.stroke();
 
         // CPU arc
         if (cpuVal !== null) {
           ctx.beginPath();
-          ctx.arc(np.x, np.y, 46, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * cpuVal) / 100);
+          ctx.arc(np.x, np.y, hexR + 10, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * cpuVal) / 100);
           ctx.strokeStyle = color;
           ctx.lineWidth = 2.5;
           ctx.stroke();
         }
 
-        drawHex(np.x, np.y, 34, color, "rgba(11, 17, 32, 0.88)");
-        ctx.fillStyle = "#f1f5f9";
-        ctx.font = "600 11px 'JetBrains Mono', monospace";
+        drawHex(np.x, np.y, hexR, color, hexFill);
+        const maxTextW = hexR * 1.48;
+        ctx.fillStyle = nameColor;
+        ctx.font = `600 ${rows > 1 ? 10 : 11}px 'JetBrains Mono', monospace`;
         ctx.textAlign = "center";
-        ctx.fillText(np.node.name, np.x, np.y - 2);
-        ctx.fillStyle = "#94a3b8";
-        ctx.font = "400 10px 'JetBrains Mono', monospace";
-        ctx.fillText(cpuVal !== null ? `${cpuVal}% CPU` : "Metrics N/A", np.x, np.y + 12);
+        ctx.fillText(fitText(ctx, np.node.name, maxTextW), np.x, np.y - 2);
 
-        const subCpu = cpuVal !== null ? `${cpuVal}% CPU` : "CPU N/A";
-        const subMem = np.node.mem !== null ? `${np.node.mem}% Mem` : "Mem N/A";
-        targets.push({ x: np.x, y: np.y, r: 34, kind: "node", name: np.node.name, sub: `${subCpu} · ${subMem}` });
+        const subLabel =
+          cpuVal !== null ? `${cpuVal}% CPU` : np.node.cpuCapacity ? np.node.cpuCapacity : metricsNaLabel;
+        ctx.fillStyle = subColor;
+        ctx.font = `400 ${rows > 1 ? 9 : 10}px 'JetBrains Mono', monospace`;
+        ctx.fillText(fitText(ctx, subLabel, maxTextW), np.x, np.y + 11);
+
+        const subCpu = cpuVal !== null ? `${cpuVal}% CPU` : np.node.cpuCapacity || "CPU N/A";
+        const subMem = np.node.mem !== null ? `${np.node.mem}% Mem` : np.node.memCapacity || "Mem N/A";
+        targets.push({ x: np.x, y: np.y, r: hexR, kind: "node", name: np.node.name, sub: `${subCpu} · ${subMem}` });
 
         const nodePods = pods.filter((p) => p.node === np.node.name && (nsFilter === "ALL" || p.ns === nsFilter));
         nodePods.forEach((p, pi) => {
-          const ring = 56 + (pi % 3) * 20;
+          const ringBase = rows > 1 ? 42 : 56;
+          const ringStep = rows > 1 ? 11 : 18;
+          const ring = ringBase + (pi % 3) * ringStep;
           const theta = angle * (pi % 2 === 0 ? 1 : -0.8) + (pi * Math.PI * 2) / Math.max(1, nodePods.length);
           const px = np.x + Math.cos(theta) * ring;
           const py = np.y + Math.sin(theta) * ring;
-          const pColor = p.status === "CrashLoopBackOff" ? "#fb7185" : p.status === "Pending" ? "#fbbf24" : "#34d399";
+          const pColor =
+            p.status === "CrashLoopBackOff"
+              ? isLight
+                ? "#e11d48"
+                : "#fb7185"
+              : p.status === "Pending"
+                ? isLight
+                  ? "#d97706"
+                  : "#fbbf24"
+                : isLight
+                  ? "#059669"
+                  : "#34d399";
           const pr = p.status === "Running" ? 4.2 : 6.2;
 
           ctx.beginPath();
@@ -150,7 +219,7 @@ export function ClusterConstellation({ pods, nodes, onSelectPod, onSelectNode }:
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
     };
-  }, [pods, nodes, nsFilter, zoom]);
+  }, [pods, nodes, nsFilter, zoom, isLight, t]);
 
   const toWorld = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -164,7 +233,13 @@ export function ClusterConstellation({ pods, nodes, onSelectPod, onSelectNode }:
   };
 
   return (
-    <div className="relative h-full min-h-[300px] rounded-[var(--r)] border border-[var(--border)] overflow-hidden bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.08),transparent_70%),#050a16]">
+    <div
+      className={
+        isLight
+          ? "relative h-full min-h-[300px] rounded-[var(--r)] border border-[var(--border)] overflow-hidden bg-[radial-gradient(circle_at_center,rgba(3,105,161,0.08),transparent_70%),#f8fafc]"
+          : "relative h-full min-h-[300px] rounded-[var(--r)] border border-[var(--border)] overflow-hidden bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.08),transparent_70%),#050a16]"
+      }
+    >
       <canvas
         ref={canvasRef}
         className="w-full h-full cursor-grab active:cursor-grabbing"
@@ -200,15 +275,17 @@ export function ClusterConstellation({ pods, nodes, onSelectPod, onSelectNode }:
         }}
       />
 
-      <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between pointer-events-none">
-        <div className="flex gap-1.5 pointer-events-auto">
-          {["ALL", "prod", "staging", "kube-system"].map((n) => (
+      <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none flex-wrap">
+        <div className="flex gap-1.5 pointer-events-auto flex-wrap">
+          {nsPills.map((n) => (
             <button
               key={n}
               type="button"
               onClick={() => setNsFilter(n)}
-              className={`px-2 py-0.5 rounded-full text-[11px] font-mono border cursor-pointer bg-[#0a1122]/90 ${
-                nsFilter === n ? "border-[var(--accent)] text-[var(--accent)]" : "border-slate-600/50 text-slate-300"
+              className={`px-2 py-0.5 rounded-full text-[11px] font-mono border cursor-pointer transition-colors ${
+                nsFilter === n
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)] font-semibold"
+                  : "bg-[var(--glass-strong)] text-[var(--fg)] border-[var(--border-strong)] hover:border-[var(--accent)]"
               }`}
             >
               {n}
@@ -219,14 +296,14 @@ export function ClusterConstellation({ pods, nodes, onSelectPod, onSelectNode }:
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(1.8, +(z + 0.15).toFixed(2)))}
-            className="px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-600/50 text-slate-200 bg-[#0a1122]/90 cursor-pointer"
+            className="px-2 py-0.5 rounded-md text-[11px] font-mono border border-[var(--border-strong)] text-[var(--fg)] bg-[var(--glass-strong)] cursor-pointer hover:border-[var(--accent)]"
           >
             +
           </button>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
-            className="px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-600/50 text-slate-200 bg-[#0a1122]/90 cursor-pointer"
+            className="px-2 py-0.5 rounded-md text-[11px] font-mono border border-[var(--border-strong)] text-[var(--fg)] bg-[var(--glass-strong)] cursor-pointer hover:border-[var(--accent)]"
           >
             -
           </button>
@@ -237,19 +314,21 @@ export function ClusterConstellation({ pods, nodes, onSelectPod, onSelectNode }:
               panRef.current.x = 0;
               panRef.current.y = 0;
             }}
-            className="px-2 py-0.5 rounded-md text-[11px] font-mono border border-slate-600/50 text-slate-200 bg-[#0a1122]/90 cursor-pointer"
+            className="px-2 py-0.5 rounded-md text-[11px] font-mono border border-[var(--border-strong)] text-[var(--fg)] bg-[var(--glass-strong)] cursor-pointer hover:border-[var(--accent)]"
           >
-            Reset
+            {t("topology.reset")}
           </button>
         </div>
       </div>
 
-      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between pointer-events-none text-[11px] font-mono text-slate-300">
-        <span className="px-2 py-0.5 rounded-md bg-[#0a1122]/90 border border-slate-600/40">
-          {pods.length} Pods · <span className="text-emerald-400">● Running</span> · <span className="text-amber-400">● Pending</span> · <span className="text-rose-400">● CrashLoop</span>
+      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none text-[11px] font-mono text-[var(--fg)] flex-wrap">
+        <span className="px-2 py-0.5 rounded-md bg-[var(--glass-strong)] border border-[var(--border-strong)]">
+          {pods.length} {t("topology.pods")} · <span className="text-[var(--ok)]">● {t("topology.running")}</span> ·{" "}
+          <span className="text-[var(--warn)]">● {t("topology.pending")}</span> ·{" "}
+          <span className="text-[var(--err)]">● {t("topology.crashLoop")}</span>
         </span>
-        <span className="px-2 py-0.5 rounded-md bg-[#0a1122]/90 border border-slate-600/40">
-          Drag to pan · Click Node or Pod
+        <span className="px-2 py-0.5 rounded-md bg-[var(--glass-strong)] border border-[var(--border-strong)] text-[var(--fg-muted)]">
+          {t("topology.panHint")}
         </span>
       </div>
 

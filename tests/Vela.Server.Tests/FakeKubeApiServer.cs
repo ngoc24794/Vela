@@ -384,8 +384,13 @@ public sealed class FakeKubeApiServer : IAsyncDisposable
         },
         status = new
         {
-            capacity = new Dictionary<string, string> { ["cpu"] = cpu, ["memory"] = mem },
-            allocatable = new Dictionary<string, string> { ["cpu"] = cpu, ["memory"] = mem },
+            addresses = new[]
+            {
+                new { type = "InternalIP", address = name == "node-1" ? "10.0.1.10" : "10.0.1.11" },
+                new { type = "Hostname", address = name }
+            },
+            capacity = new Dictionary<string, string> { ["cpu"] = cpu, ["memory"] = mem, ["pods"] = "110" },
+            allocatable = new Dictionary<string, string> { ["cpu"] = cpu, ["memory"] = mem, ["pods"] = "105" },
             conditions = new[] { new { type = "Ready", status = ready } },
             nodeInfo = new { kubeletVersion = "v1.30.0", osImage = "Ubuntu 24.04", containerRuntimeVersion = "containerd://1.7" }
         }
@@ -399,6 +404,10 @@ public sealed class FakeKubeApiServer : IAsyncDisposable
             @namespace = ns,
             resourceVersion = "100",
             labels,
+            ownerReferences = new[]
+            {
+                new { kind = "ReplicaSet", name = "api-rs-2", uid = "rs-uid-2" }
+            },
             managedFields = new[] { new { manager = "kubectl" } }
         },
         spec = new
@@ -410,6 +419,7 @@ public sealed class FakeKubeApiServer : IAsyncDisposable
         {
             phase,
             podIP = "10.244.0.15",
+            startTime = "2026-11-20T00:00:00Z",
             containerStatuses = new[]
             {
                 new

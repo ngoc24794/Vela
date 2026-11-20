@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using k8s;
 using k8s.Autorest;
 using k8s.Models;
@@ -12,26 +14,24 @@ using Vela.Server.Kubernetes;
 
 namespace Vela.Server.Config;
 
-public static class SecretEndpoints
+public static partial class SecretEndpoints
 {
-    private static readonly HashSet<string> SupportedSecretTypes = new(StringComparer.Ordinal)
-    {
-        "Opaque",
-        "kubernetes.io/tls",
-        "kubernetes.io/dockerconfigjson",
-        "kubernetes.io/basic-auth",
-        "kubernetes.io/ssh-auth",
-        "kubernetes.io/service-account-token",
-        "bootstrap.kubernetes.io/token"
-    };
+    [GeneratedRegex("^[a-z0-9]{6}$", RegexOptions.Compiled)]
+    private static partial Regex BootstrapTokenIdRegex();
+
+    [GeneratedRegex("^[a-z0-9]{16}$", RegexOptions.Compiled)]
+    private static partial Regex BootstrapTokenSecretRegex();
 
     public static IEndpointRouteBuilder MapSecretEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapPost("/api/v1/tls/inspect", InspectTlsAsync).WithTags("Secrets");
+
         var api = endpoints.MapGroup("/api/v1/namespaces/{ns}/secrets").WithTags("Secrets");
 
         api.MapGet("/", ListSecretsAsync);
         api.MapGet("/{name}", GetSecretMetadataAsync);
         api.MapPost("/{name}/reveal", RevealSecretKeyAsync);
+        api.MapPost("/{name}/renew-tls", RenewTlsSecretAsync);
         api.MapPost("/", CreateSecretAsync);
         api.MapPut("/{name}", UpdateSecretAsync);
         api.MapDelete("/{name}", DeleteSecretAsync);
@@ -182,7 +182,10 @@ public static class SecretEndpoints
             Metadata = new V1ObjectMeta
             {
                 Name = request.Name!,
-                NamespaceProperty = ns
+                NamespaceProperty = ns,
+                Annotations = request.Annotations is { Count: > 0 }
+                    ? new Dictionary<string, string>(request.Annotations, StringComparer.Ordinal)
+                    : null
             },
             Type = request.Type,
             Immutable = request.Immutable ? true : null,
@@ -259,6 +262,15 @@ public static class SecretEndpoints
             if (request.Immutable)
             {
                 existing.Immutable = true;
+            }
+            if (request.Annotations is not null)
+            {
+                existing.Metadata ??= new V1ObjectMeta();
+                existing.Metadata.Annotations ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (k, v) in request.Annotations)
+                {
+                    existing.Metadata.Annotations[k] = v;
+                }
             }
 
             var updated = await client.CoreV1.ReplaceNamespacedSecretAsync(existing, name, ns, cancellationToken: ct);
@@ -339,47 +351,35 @@ public static class SecretEndpoints
     private static (Dictionary<string, byte[]> Data, List<SecretKeyInfo> Keys, long TotalBytes) BuildAndValidateSecretData(
         UpsertSecretRequest request)
     {
-        if (!SupportedSecretTypes.Contains(request.Type))
-        {
-            throw new VelaException(StatusCodes.Status422UnprocessableEntity, "UNSUPPORTED_SECRET_TYPE",
-                $"Secret type '{request.Type}' is not supported.");
-        }
+        ConfigValidation.ValidateSecretType(request.Type);
 
         var fields = request.Fields is null
             ? new Dictionary<string, string>(StringComparer.Ordinal)
             : new Dictionary<string, string>(request.Fields, StringComparer.Ordinal);
 
-        if (string.Equals(request.Type, "kubernetes.io/dockerconfigjson", StringComparison.Ordinal) &&
-            request.DockerRegistry is not null)
+        if (request.DockerRegistry is not null &&
+            (string.Equals(request.Type, "kubernetes.io/dockerconfigjson", StringComparison.Ordinal) ||
+             string.Equals(request.Type, "kubernetes.io/dockercfg", StringComparison.Ordinal)))
         {
-            if (string.IsNullOrWhiteSpace(request.DockerRegistry.Server) ||
-                string.IsNullOrWhiteSpace(request.DockerRegistry.Username) ||
-                string.IsNullOrWhiteSpace(request.DockerRegistry.Password))
+            var authEntry = BuildDockerAuthEntry(request.DockerRegistry);
+            if (string.Equals(request.Type, "kubernetes.io/dockerconfigjson", StringComparison.Ordinal))
             {
-                throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_DOCKER_REGISTRY",
-                    "Docker registry builder requires server, username, and password.");
+                var dockerJson = JsonSerializer.Serialize(new
+                {
+                    auths = new Dictionary<string, object> { [request.DockerRegistry.Server] = authEntry }
+                });
+                fields[".dockerconfigjson"] = request.ValuesAreBase64
+                    ? Convert.ToBase64String(Encoding.UTF8.GetBytes(dockerJson))
+                    : dockerJson;
             }
-
-            var auth = Convert.ToBase64String(Encoding.UTF8.GetBytes(
-                $"{request.DockerRegistry.Username}:{request.DockerRegistry.Password}"));
-            var authEntry = new Dictionary<string, object?>
+            else
             {
-                ["username"] = request.DockerRegistry.Username,
-                ["password"] = request.DockerRegistry.Password,
-                ["auth"] = auth
-            };
-            if (!string.IsNullOrWhiteSpace(request.DockerRegistry.Email))
-            {
-                authEntry["email"] = request.DockerRegistry.Email;
+                var dockerCfgJson = JsonSerializer.Serialize(
+                    new Dictionary<string, object> { [request.DockerRegistry.Server] = authEntry });
+                fields[".dockercfg"] = request.ValuesAreBase64
+                    ? Convert.ToBase64String(Encoding.UTF8.GetBytes(dockerCfgJson))
+                    : dockerCfgJson;
             }
-
-            var dockerJson = JsonSerializer.Serialize(new
-            {
-                auths = new Dictionary<string, object> { [request.DockerRegistry.Server] = authEntry }
-            });
-            fields[".dockerconfigjson"] = request.ValuesAreBase64
-                ? Convert.ToBase64String(Encoding.UTF8.GetBytes(dockerJson))
-                : dockerJson;
         }
 
         var data = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -416,7 +416,7 @@ public static class SecretEndpoints
                 $"Secret total size ({totalBytes} bytes) exceeds 1 MiB limit.");
         }
 
-        ValidateTypedSecretFields(request.Type, data);
+        ValidateTypedSecretFields(request.Type, data, request.Annotations);
 
         var keyInfos = data
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)
@@ -426,7 +426,35 @@ public static class SecretEndpoints
         return (data, keyInfos, totalBytes);
     }
 
-    private static void ValidateTypedSecretFields(string type, IReadOnlyDictionary<string, byte[]> data)
+    private static Dictionary<string, object?> BuildDockerAuthEntry(DockerRegistryAuthInput registry)
+    {
+        if (string.IsNullOrWhiteSpace(registry.Server) ||
+            string.IsNullOrWhiteSpace(registry.Username) ||
+            string.IsNullOrWhiteSpace(registry.Password))
+        {
+            throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_DOCKER_REGISTRY",
+                "Docker registry builder requires server, username, and password.");
+        }
+
+        var auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{registry.Username}:{registry.Password}"));
+        var authEntry = new Dictionary<string, object?>
+        {
+            ["username"] = registry.Username,
+            ["password"] = registry.Password,
+            ["auth"] = auth
+        };
+        if (!string.IsNullOrWhiteSpace(registry.Email))
+        {
+            authEntry["email"] = registry.Email;
+        }
+
+        return authEntry;
+    }
+
+    private static void ValidateTypedSecretFields(
+        string type,
+        IReadOnlyDictionary<string, byte[]> data,
+        IReadOnlyDictionary<string, string>? annotations)
     {
         switch (type)
         {
@@ -458,6 +486,29 @@ public static class SecretEndpoints
                 }
                 break;
             }
+            case "kubernetes.io/dockercfg":
+            {
+                if (!data.TryGetValue(".dockercfg", out var cfgBytes) || cfgBytes.Length == 0)
+                {
+                    throw new VelaException(StatusCodes.Status422UnprocessableEntity, "DOCKERCFG_REQUIRED",
+                        "kubernetes.io/dockercfg Secret requires '.dockercfg'.");
+                }
+                try
+                {
+                    using var doc = JsonDocument.Parse(cfgBytes);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_DOCKERCFG",
+                            "'.dockercfg' must be a JSON object.");
+                    }
+                }
+                catch (JsonException)
+                {
+                    throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_DOCKERCFG",
+                        "'.dockercfg' must be valid JSON.");
+                }
+                break;
+            }
             case "kubernetes.io/dockerconfigjson":
             {
                 if (!data.TryGetValue(".dockerconfigjson", out var jsonBytes) || jsonBytes.Length == 0)
@@ -483,10 +534,10 @@ public static class SecretEndpoints
             }
             case "kubernetes.io/basic-auth":
             {
-                if (!data.ContainsKey("username") || !data.ContainsKey("password"))
+                if (!data.ContainsKey("username") && !data.ContainsKey("password"))
                 {
                     throw new VelaException(StatusCodes.Status422UnprocessableEntity, "BASIC_AUTH_KEYS_REQUIRED",
-                        "kubernetes.io/basic-auth Secret requires 'username' and 'password'.");
+                        "kubernetes.io/basic-auth Secret requires at least one of 'username' or 'password'.");
                 }
                 break;
             }
@@ -501,10 +552,38 @@ public static class SecretEndpoints
             }
             case "kubernetes.io/service-account-token":
             {
-                if (!data.TryGetValue("token", out var tokBytes) || tokBytes.Length == 0)
+                var hasSaAnnotation = annotations is not null &&
+                    annotations.TryGetValue("kubernetes.io/service-account.name", out var saName) &&
+                    !string.IsNullOrWhiteSpace(saName);
+                if (!hasSaAnnotation && (!data.TryGetValue("token", out var tokBytes) || tokBytes.Length == 0))
                 {
                     throw new VelaException(StatusCodes.Status422UnprocessableEntity, "SA_TOKEN_REQUIRED",
-                        "kubernetes.io/service-account-token Secret requires 'token'.");
+                        "kubernetes.io/service-account-token Secret requires 'token' or 'kubernetes.io/service-account.name' annotation.");
+                }
+                break;
+            }
+            case "bootstrap.kubernetes.io/token":
+            {
+                if (!data.TryGetValue("token-id", out var idBytes) ||
+                    !BootstrapTokenIdRegex().IsMatch(Encoding.UTF8.GetString(idBytes)))
+                {
+                    throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_BOOTSTRAP_TOKEN_ID",
+                        "bootstrap.kubernetes.io/token Secret requires 'token-id' matching ^[a-z0-9]{6}$.");
+                }
+                if (!data.TryGetValue("token-secret", out var secBytes) ||
+                    !BootstrapTokenSecretRegex().IsMatch(Encoding.UTF8.GetString(secBytes)))
+                {
+                    throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_BOOTSTRAP_TOKEN_SECRET",
+                        "bootstrap.kubernetes.io/token Secret requires 'token-secret' matching ^[a-z0-9]{16}$.");
+                }
+                if (data.TryGetValue("expiration", out var expBytes) && expBytes.Length > 0)
+                {
+                    var expStr = Encoding.UTF8.GetString(expBytes);
+                    if (!DateTimeOffset.TryParse(expStr, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
+                    {
+                        throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_BOOTSTRAP_EXPIRATION",
+                            "bootstrap.kubernetes.io/token 'expiration' must be a valid RFC3339/ISO-8601 timestamp.");
+                    }
                 }
                 break;
             }
@@ -519,6 +598,13 @@ public static class SecretEndpoints
             .ToList();
         var total = keys.Sum(k => (long)k.SizeBytes);
 
+        SecretTlsSummary? tlsSummary = null;
+        if (string.Equals(secret.Type, "kubernetes.io/tls", StringComparison.Ordinal) &&
+            secret.Data?.TryGetValue("tls.crt", out var crtBytes) == true)
+        {
+            tlsSummary = TryParseTlsSummary(crtBytes);
+        }
+
         return new SecretSummaryDto(
             secret.Metadata?.Name ?? string.Empty,
             secret.Metadata?.NamespaceProperty ?? string.Empty,
@@ -528,7 +614,8 @@ public static class SecretEndpoints
             secret.Immutable == true,
             keys,
             secret.Metadata?.CreationTimestamp,
-            secret.Metadata?.ResourceVersion);
+            secret.Metadata?.ResourceVersion,
+            tlsSummary);
     }
 
     private static SecretDetailDto MapDetail(V1Secret secret)
@@ -560,24 +647,126 @@ public static class SecretEndpoints
             secret.Metadata?.ResourceVersion);
     }
 
+    private static IResult InspectTlsAsync(
+        TlsInspectRequest request,
+        HttpContext httpContext)
+    {
+        _ = httpContext.GetRequiredVelaUser();
+        httpContext.Response.Headers.CacheControl = "no-store, no-cache";
+        httpContext.Response.Headers.Pragma = "no-cache";
+        return Results.Ok(TlsCertificateInspector.Inspect(request));
+    }
+
+    private static async Task<IResult> RenewTlsSecretAsync(
+        string ns,
+        string name,
+        RenewTlsSecretRequest request,
+        HttpContext httpContext,
+        IKubernetesClientFactory k8sFactory,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var inspected = TlsCertificateInspector.Inspect(new TlsInspectRequest(
+            request.TlsCrt,
+            request.TlsKey,
+            request.CaCrt,
+            request.PfxBase64,
+            request.PfxPassword));
+
+        if (!inspected.Valid)
+        {
+            throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_TLS_CERT",
+                inspected.Error ?? "Invalid TLS certificate.");
+        }
+
+        if (!inspected.KeyPairMatch)
+        {
+            throw new VelaException(StatusCodes.Status422UnprocessableEntity, "TLS_KEY_MISMATCH",
+                "TLS private key does not match the leaf certificate.");
+        }
+
+        var finalCrt = inspected.ExtractedTlsCrt ?? request.TlsCrt!;
+        var finalKey = inspected.ExtractedTlsKey ?? request.TlsKey!;
+
+        var user = httpContext.GetRequiredVelaUser();
+        using var client = k8sFactory.CreateForUser(user);
+
+        try
+        {
+            var existing = await client.CoreV1.ReadNamespacedSecretAsync(name, ns, cancellationToken: ct);
+            if (existing.Immutable == true)
+            {
+                throw new VelaException(StatusCodes.Status422UnprocessableEntity, "IMMUTABLE_RESOURCE",
+                    $"Secret '{ns}/{name}' is immutable and cannot be renewed.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.ResourceVersion) &&
+                !string.Equals(request.ResourceVersion, existing.Metadata?.ResourceVersion, StringComparison.Ordinal))
+            {
+                await audit.AppendAsync(new AuditEntryRequest(
+                    user.UserId, user.Username, user.K8sGroups, AuditActions.SecretTlsRenew,
+                    "Secret", ns, name, new { conflict = true },
+                    "error", StatusCodes.Status409Conflict, "ResourceVersion conflict.",
+                    httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
+                throw new VelaException(StatusCodes.Status409Conflict, "K8S_CONFLICT",
+                    "Secret was modified concurrently. Reload before renewing.");
+            }
+
+            existing.Data ??= new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            existing.Data["tls.crt"] = Encoding.UTF8.GetBytes(finalCrt);
+            existing.Data["tls.key"] = Encoding.UTF8.GetBytes(finalKey);
+            if (!string.IsNullOrWhiteSpace(request.CaCrt))
+            {
+                existing.Data["ca.crt"] = Encoding.UTF8.GetBytes(request.CaCrt);
+            }
+
+            var totalBytes = existing.Data.Values.Sum(v => (long)(v?.Length ?? 0));
+            if (totalBytes > ConfigValidation.MaxTotalBytes)
+            {
+                throw new VelaException(StatusCodes.Status422UnprocessableEntity, "SECRET_TOO_LARGE",
+                    $"Secret total size ({totalBytes} bytes) exceeds 1 MiB limit.");
+            }
+
+            var updated = await client.CoreV1.ReplaceNamespacedSecretAsync(existing, name, ns, cancellationToken: ct);
+
+            // Audit ONLY certificate metadata — NEVER private key or PFX password
+            await audit.AppendAsync(new AuditEntryRequest(
+                user.UserId, user.Username, user.K8sGroups, AuditActions.SecretTlsRenew,
+                "Secret", ns, name,
+                new
+                {
+                    subject = inspected.Subject,
+                    issuer = inspected.Issuer,
+                    notAfter = inspected.NotAfter,
+                    sans = inspected.SubjectAlternativeNames,
+                    chainCount = inspected.ChainCount
+                },
+                "success", StatusCodes.Status200OK, null,
+                httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
+
+            return Results.Ok(MapDetail(updated));
+        }
+        catch (HttpOperationException ex)
+        {
+            var code = (int)(ex.Response?.StatusCode ?? HttpStatusCode.BadGateway);
+            await audit.AppendAsync(new AuditEntryRequest(
+                user.UserId, user.Username, user.K8sGroups, AuditActions.SecretTlsRenew,
+                "Secret", ns, name, new { subject = inspected.Subject },
+                code == 403 ? "denied" : "error", code, $"Kubernetes API returned HTTP {code}.",
+                httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
+            throw;
+        }
+    }
+
     private static SecretTlsSummary? TryParseTlsSummary(byte[] crtBytes)
     {
         try
         {
             using var cert = X509Certificate2.CreateFromPem(Encoding.UTF8.GetString(crtBytes));
-            var sans = new List<string>();
-            foreach (var ext in cert.Extensions)
-            {
-                if (ext.Oid?.Value == "2.5.29.17") // Subject Alternative Name
-                {
-                    var formatted = ext.Format(false);
-                    if (!string.IsNullOrWhiteSpace(formatted))
-                    {
-                        sans.Add(formatted.Trim());
-                    }
-                }
-            }
-            return new SecretTlsSummary(cert.Subject, cert.NotBefore.ToUniversalTime(), cert.NotAfter.ToUniversalTime(), sans);
+            var sans = TlsCertificateInspector.ExtractSanNames(cert);
+            var notAfter = cert.NotAfter.ToUniversalTime();
+            var daysLeft = (int)Math.Floor((notAfter - DateTimeOffset.UtcNow).TotalDays);
+            return new SecretTlsSummary(cert.Subject, cert.NotBefore.ToUniversalTime(), notAfter, daysLeft, sans, cert.Issuer);
         }
         catch
         {

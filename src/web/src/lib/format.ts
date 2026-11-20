@@ -4,13 +4,13 @@ export function formatDateTime(iso: string | Date, lang: string): string {
   const d = iso instanceof Date ? iso : new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso || "-");
   const pad = (n: number) => String(n).padStart(2, "0");
-  const dd = pad(d.getUTCDate());
-  const mm = pad(d.getUTCMonth() + 1);
-  const yyyy = d.getUTCFullYear();
-  const HH = pad(d.getUTCHours());
-  const MM = pad(d.getUTCMinutes());
+  const dd = pad(d.getDate());
+  const mm = pad(d.getMonth() + 1);
+  const yyyy = d.getFullYear();
+  const HH = pad(d.getHours());
+  const MM = pad(d.getMinutes());
   if (lang === "vi") return `${dd}/${mm}/${yyyy} ${HH}:${MM}`;
-  return `${EN_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${yyyy} ${HH}:${MM}`;
+  return `${EN_MONTHS[d.getMonth()]} ${d.getDate()}, ${yyyy} ${HH}:${MM}`;
 }
 
 export function formatDate(isoDate: string, lang: string): string {

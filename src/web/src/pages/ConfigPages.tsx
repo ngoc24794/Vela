@@ -1,11 +1,12 @@
 import * as React from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { isMockMode, velaApi } from "@/api/client";
+import { velaApi } from "@/api/client";
 import { useAppStore } from "@/store/useAppStore";
 import { Badge, Chip } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Checkbox } from "@/components/ui/Checkbox";
 import { Combobox } from "@/components/ui/Combobox";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { DataTable, TableFooter, TableToolbar } from "@/components/ui/DataTable";
@@ -14,7 +15,9 @@ import { Dialog } from "@/components/ui/Overlay";
 import { ResourceErrorState, TableLoadingState } from "@/components/ui/ResourceState";
 import { EmptyState, Skeleton } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
+import { CertManagerIssueDialog } from "@/components/widgets/CertManagerIssueDialog";
 import { CodeEditor } from "@/components/widgets/CodeEditor";
+import { TlsRenewDialog } from "@/components/widgets/TlsRenewDialog";
 import { YamlEditorPanel } from "@/components/widgets/YamlEditorPanel";
 import { formatApiErrorMessage, validateK8sKeyName } from "@/lib/k8sValidation";
 import { formatAge, formatBytes, formatDateTime, formatRelativeTime, pluralize } from "@/lib/format";
@@ -38,14 +41,47 @@ function useNowTick(enabled: boolean, intervalMs = 5000): number {
   return now;
 }
 
-const SECRET_TYPES = [
+export const BUILTIN_SECRET_TYPES = [
   "Opaque",
   "kubernetes.io/tls",
   "kubernetes.io/dockerconfigjson",
+  "kubernetes.io/dockercfg",
   "kubernetes.io/basic-auth",
   "kubernetes.io/ssh-auth",
-  "kubernetes.io/service-account-token"
+  "kubernetes.io/service-account-token",
+  "bootstrap.kubernetes.io/token"
 ] as const;
+
+export const CUSTOM_SECRET_TYPE_VALUE = "__custom__";
+
+export function matchesSecretFilter(secretType: string, filter: string): boolean {
+  if (filter === "ALL") return true;
+  if (filter === "Registry") {
+    return secretType === "kubernetes.io/dockerconfigjson" || secretType === "kubernetes.io/dockercfg";
+  }
+  if (filter === "Custom") {
+    return !(BUILTIN_SECRET_TYPES as readonly string[]).includes(secretType);
+  }
+  return secretType === filter;
+}
+
+export function generateBootstrapTokenPart(length: number): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let out = "";
+  const cryptoObj = typeof globalThis !== "undefined" ? globalThis.crypto : undefined;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
+    const arr = new Uint32Array(length);
+    cryptoObj.getRandomValues(arr);
+    for (let i = 0; i < length; i++) {
+      out += chars[arr[i] % chars.length];
+    }
+    return out;
+  }
+  for (let i = 0; i < length; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
 
 export function ConfigMapsPage() {
   const { t } = useTranslation();
@@ -53,17 +89,15 @@ export function ConfigMapsPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
 
-  const needsNs = !isMockMode() && activeNs === "ALL";
   const cmQuery = useQuery({
     queryKey: ["configmaps", activeNs],
     queryFn: () => velaApi.getConfigMaps({ namespace: activeNs }),
-    enabled: !needsNs,
     refetchOnWindowFocus: "always",
     refetchInterval: 15_000,
     refetchIntervalInBackground: false,
     retry: false
   });
-  const nowMs = useNowTick(!needsNs);
+  const nowMs = useNowTick(true);
   const configmaps = cmQuery.data?.items || [];
 
   const [q, setQ] = React.useState("");
@@ -74,10 +108,13 @@ export function ConfigMapsPage() {
   const [pageSize, setPageSize] = React.useState(10);
 
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [createNs, setCreateNs] = React.useState("default");
   const [newName, setNewName] = React.useState("");
   const [newKey, setNewKey] = React.useState("APP_MODE");
   const [newVal, setNewVal] = React.useState("production");
   const [busy, setBusy] = React.useState(false);
+
+  const getKeyCount = (c: (typeof configmaps)[number]) => c.keyCount ?? Object.keys(c.data).length;
 
   const filtered = configmaps
     .filter((c) => activeNs === "ALL" || c.ns === activeNs)
@@ -86,8 +123,8 @@ export function ConfigMapsPage() {
 
   const sorted = sortKey
     ? [...filtered].sort((a, b) => {
-        const av = sortKey === "keys" ? Object.keys(a.data).length : a[sortKey as keyof typeof a] ?? "";
-        const bv = sortKey === "keys" ? Object.keys(b.data).length : b[sortKey as keyof typeof b] ?? "";
+        const av = sortKey === "keys" ? getKeyCount(a) : a[sortKey as keyof typeof a] ?? "";
+        const bv = sortKey === "keys" ? getKeyCount(b) : b[sortKey as keyof typeof b] ?? "";
         const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
         return sortDir === "desc" ? -cmp : cmp;
       })
@@ -120,7 +157,7 @@ export function ConfigMapsPage() {
           </div>
         }
         rightActions={
-          !needsNs && cmQuery.dataUpdatedAt > 0 ? (
+          cmQuery.dataUpdatedAt > 0 ? (
             <span className="text-[11.5px] text-[var(--fg-muted)] mono hidden sm:inline">
               {t("config.updatedAgo", { age: formatAge(new Date(cmQuery.dataUpdatedAt).toISOString(), nowMs) })}
             </span>
@@ -132,9 +169,7 @@ export function ConfigMapsPage() {
         }}
       />
 
-      {needsNs ? (
-        <EmptyState title={t("config.selectNamespaceTitle")} description={t("config.selectNamespaceConfigMapsBody")} />
-      ) : cmQuery.isLoading ? (
+      {cmQuery.isLoading ? (
         <TableLoadingState />
       ) : cmQuery.isError ? (
         <ResourceErrorState error={cmQuery.error} onRetry={() => void cmQuery.refetch()} />
@@ -164,7 +199,7 @@ export function ConfigMapsPage() {
             },
             { key: "ns", label: "NS", width: "16%", sortKey: "ns", render: (c) => <span className="mono">{c.ns}</span> },
             { key: "mode", label: "Mode", width: "14%", render: (c) => (c.immutable ? <Badge tone="warn">Immutable</Badge> : <Badge tone="neu">Mutable</Badge>) },
-            { key: "keys", label: "Keys", width: "12%", sortKey: "keys", render: (c) => <span className="mono">{Object.keys(c.data).length}</span> },
+            { key: "keys", label: "Keys", width: "12%", sortKey: "keys", render: (c) => <span className="mono">{getKeyCount(c)}</span> },
             { key: "age", label: "Age", width: "12%", render: (c) => <span className="mono">{c.age}</span> },
             {
               key: "actions",
@@ -194,7 +229,7 @@ export function ConfigMapsPage() {
               variant="primary"
               disabled={!newName.trim() || busy}
               onClick={async () => {
-                const targetNs = activeNs === "ALL" ? "default" : activeNs;
+                const targetNs = activeNs === "ALL" ? createNs.trim() || "default" : activeNs;
                 setBusy(true);
                 try {
                   await velaApi.createConfigMap(targetNs, newName.trim(), newKey.trim() ? { [newKey.trim()]: newVal } : {});
@@ -215,6 +250,12 @@ export function ConfigMapsPage() {
         }
       >
         <div className="grid gap-3">
+          {activeNs === "ALL" && (
+            <div>
+              <label className="block text-[12px] mb-1 font-semibold">Namespace</label>
+              <Input className="mono" value={createNs} onChange={(e) => setCreateNs(e.target.value)} placeholder="default" />
+            </div>
+          )}
           <div>
             <label className="block text-[12px] mb-1 font-semibold">Name</label>
             <Input className="mono" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="app-config" />
@@ -238,90 +279,175 @@ export function ConfigMapsPage() {
 export function SecretsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
 
-  const needsNs = !isMockMode() && activeNs === "ALL";
   const secQuery = useQuery({
     queryKey: ["secrets", activeNs],
     queryFn: () => velaApi.getSecrets({ namespace: activeNs }),
-    enabled: !needsNs,
     refetchOnWindowFocus: "always",
     refetchInterval: 15_000,
     refetchIntervalInBackground: false,
     retry: false
   });
-  const nowMs = useNowTick(!needsNs);
+  const cmStatusQuery = useQuery({
+    queryKey: ["cert-manager", "status", activeNs],
+    queryFn: () => velaApi.getCertManagerStatus(activeNs),
+    retry: false
+  });
+  const cmCertsQuery = useQuery({
+    queryKey: ["cert-manager", "certificates", activeNs],
+    queryFn: () => velaApi.getCertManagerCertificates(activeNs),
+    retry: false
+  });
+  const ingressesQuery = useQuery({
+    queryKey: ["ingresses", activeNs],
+    queryFn: () => velaApi.getIngresses({ namespace: activeNs }),
+    retry: false
+  });
+  const nowMs = useNowTick(true);
   const secrets = secQuery.data?.items || [];
+  const allTlsSecrets = secrets.filter((s) => s.type === "kubernetes.io/tls");
+  const cmStatus = cmStatusQuery.data;
+  const cmIssuers = [...(cmStatus?.clusterIssuers || []), ...(cmStatus?.issuers || [])];
+  const cmCerts = cmCertsQuery.data?.items || [];
+  const ingresses = ingressesQuery.data?.items || [];
 
   const [q, setQ] = React.useState("");
-  const [filter, setFilter] = React.useState("ALL");
+  const [filter, setFilter] = React.useState(() => (searchParams.get("filter") === "tls" ? "kubernetes.io/tls" : "ALL"));
+  const [renewOpen, setRenewOpen] = React.useState(false);
+  const [renewTarget, setRenewTarget] = React.useState<(typeof secrets)[number] | null>(null);
+  const [cmIssueOpen, setCmIssueOpen] = React.useState(false);
   const [sortKey, setSortKey] = React.useState("");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc");
   const [page, setPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(10);
 
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [createNs, setCreateNs] = React.useState("default");
   const [newName, setNewName] = React.useState("new-aurora-secret");
   const [newType, setNewType] = React.useState<string>("Opaque");
-  const [opaqueKey, setOpaqueKey] = React.useState("API_TOKEN");
-  const [opaqueVal, setOpaqueVal] = React.useState("");
+  const [customTypeInput, setCustomTypeInput] = React.useState("");
+  const [newImmutable, setNewImmutable] = React.useState(false);
+  const [kvRows, setKvRows] = React.useState<{ key: string; value: string; show?: boolean }[]>([
+    { key: "API_TOKEN", value: "", show: false }
+  ]);
   const [tlsCrt, setTlsCrt] = React.useState("");
   const [tlsKey, setTlsKey] = React.useState("");
+  const [tlsCa, setTlsCa] = React.useState("");
+  const [regMode, setRegMode] = React.useState<"builder" | "raw">("builder");
   const [regServer, setRegServer] = React.useState("https://index.docker.io/v1/");
   const [regUser, setRegUser] = React.useState("");
   const [regPass, setRegPass] = React.useState("");
   const [regEmail, setRegEmail] = React.useState("");
+  const [regRawJson, setRegRawJson] = React.useState("");
   const [basicUser, setBasicUser] = React.useState("");
   const [basicPass, setBasicPass] = React.useState("");
   const [sshPrivateKey, setSshPrivateKey] = React.useState("");
+  const [sshPublicKey, setSshPublicKey] = React.useState("");
+  const [sshKnownHosts, setSshKnownHosts] = React.useState("");
+  const [saName, setSaName] = React.useState("");
   const [saToken, setSaToken] = React.useState("");
+  const [saCaCrt, setSaCaCrt] = React.useState("");
+  const [bsTokenId, setBsTokenId] = React.useState(() => generateBootstrapTokenPart(6));
+  const [bsTokenSecret, setBsTokenSecret] = React.useState(() => generateBootstrapTokenPart(16));
+  const [bsDesc, setBsDesc] = React.useState("");
+  const [bsExp, setBsExp] = React.useState("");
+  const [bsAuth, setBsAuth] = React.useState(true);
+  const [bsSign, setBsSign] = React.useState(true);
+  const [bsGroups, setBsGroups] = React.useState("");
   const [busy, setBusy] = React.useState(false);
 
-  const buildTypedFields = (): Record<string, string> => {
-    if (newType === "kubernetes.io/tls") {
-      return { "tls.crt": tlsCrt, "tls.key": tlsKey };
-    }
-    if (newType === "kubernetes.io/dockerconfigjson") {
-      const auth = btoa(`${regUser}:${regPass}`);
-      const dockerCfg = JSON.stringify({
-        auths: {
-          [regServer.trim() || "https://index.docker.io/v1/"]: {
-            username: regUser,
-            password: regPass,
-            email: regEmail,
-            auth
-          }
+  const effectiveType = newType === CUSTOM_SECRET_TYPE_VALUE ? customTypeInput.trim() : newType;
+
+  const buildTypedPayload = () => {
+    const fields: Record<string, string> = {};
+    const annotations: Record<string, string> = {};
+    let dockerRegistry: { server: string; username: string; password: string; email?: string } | undefined;
+
+    if (newType === "Opaque" || newType === CUSTOM_SECRET_TYPE_VALUE) {
+      for (const r of kvRows) {
+        const k = r.key.trim();
+        if (k) fields[k] = r.value;
+      }
+    } else if (newType === "kubernetes.io/tls") {
+      fields["tls.crt"] = tlsCrt;
+      fields["tls.key"] = tlsKey;
+      if (tlsCa.trim()) fields["ca.crt"] = tlsCa;
+    } else if (newType === "kubernetes.io/dockerconfigjson" || newType === "kubernetes.io/dockercfg") {
+      const targetKey = newType === "kubernetes.io/dockercfg" ? ".dockercfg" : ".dockerconfigjson";
+      if (regMode === "raw") {
+        fields[targetKey] = regRawJson;
+      } else {
+        dockerRegistry = {
+          server: regServer.trim() || "https://index.docker.io/v1/",
+          username: regUser,
+          password: regPass,
+          ...(regEmail.trim() ? { email: regEmail.trim() } : {})
+        };
+        const auth = btoa(`${regUser}:${regPass}`);
+        if (newType === "kubernetes.io/dockercfg") {
+          fields[".dockercfg"] = JSON.stringify({
+            [dockerRegistry.server]: { username: regUser, password: regPass, email: regEmail, auth }
+          });
+        } else {
+          fields[".dockerconfigjson"] = JSON.stringify({
+            auths: { [dockerRegistry.server]: { username: regUser, password: regPass, email: regEmail, auth } }
+          });
         }
-      });
-      return { ".dockerconfigjson": dockerCfg };
+      }
+    } else if (newType === "kubernetes.io/basic-auth") {
+      if (basicUser) fields.username = basicUser;
+      if (basicPass) fields.password = basicPass;
+    } else if (newType === "kubernetes.io/ssh-auth") {
+      fields["ssh-privatekey"] = sshPrivateKey;
+      if (sshPublicKey.trim()) fields["ssh-publickey"] = sshPublicKey;
+      if (sshKnownHosts.trim()) fields.known_hosts = sshKnownHosts;
+    } else if (newType === "kubernetes.io/service-account-token") {
+      if (saName.trim()) annotations["kubernetes.io/service-account.name"] = saName.trim();
+      if (saToken.trim()) fields.token = saToken;
+      if (saCaCrt.trim()) fields["ca.crt"] = saCaCrt;
+    } else if (newType === "bootstrap.kubernetes.io/token") {
+      fields["token-id"] = bsTokenId.trim();
+      fields["token-secret"] = bsTokenSecret.trim();
+      if (bsDesc.trim()) fields.description = bsDesc.trim();
+      if (bsExp.trim()) fields.expiration = bsExp.trim();
+      fields["usage-bootstrap-authentication"] = bsAuth ? "true" : "false";
+      fields["usage-bootstrap-signing"] = bsSign ? "true" : "false";
+      if (bsGroups.trim()) fields["auth-extra-groups"] = bsGroups.trim();
     }
-    if (newType === "kubernetes.io/basic-auth") {
-      return { username: basicUser, password: basicPass };
-    }
-    if (newType === "kubernetes.io/ssh-auth") {
-      return { "ssh-privatekey": sshPrivateKey };
-    }
-    if (newType === "kubernetes.io/service-account-token") {
-      return { token: saToken };
-    }
-    return opaqueKey.trim() ? { [opaqueKey.trim()]: opaqueVal } : {};
+
+    return {
+      fields,
+      opts: {
+        immutable: newImmutable || undefined,
+        annotations: Object.keys(annotations).length > 0 ? annotations : undefined,
+        dockerRegistry
+      }
+    };
   };
+
+  const getSecretKeyCount = (s: (typeof secrets)[number]) => s.keyCount ?? Object.keys(s.data).length;
 
   const filtered = secrets
     .filter((s) => activeNs === "ALL" || s.ns === activeNs)
-    .filter((s) => filter === "ALL" || s.type === filter)
+    .filter((s) => matchesSecretFilter(s.type, filter))
     .filter((s) => !q || s.name.toLowerCase().includes(q.toLowerCase()) || s.type.toLowerCase().includes(q.toLowerCase()));
 
   const sorted = sortKey
     ? [...filtered].sort((a, b) => {
-        const av = sortKey === "keys" ? Object.keys(a.data).length : a[sortKey as keyof typeof a] ?? "";
-        const bv = sortKey === "keys" ? Object.keys(b.data).length : b[sortKey as keyof typeof b] ?? "";
+        const av = sortKey === "keys" ? getSecretKeyCount(a) : a[sortKey as keyof typeof a] ?? "";
+        const bv = sortKey === "keys" ? getSecretKeyCount(b) : b[sortKey as keyof typeof b] ?? "";
         const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
         return sortDir === "desc" ? -cmp : cmp;
       })
-    : filtered;
+    : filter === "kubernetes.io/tls"
+      ? [...filtered].sort((a, b) => (a.certDaysLeft ?? 999999) - (b.certDaysLeft ?? 999999))
+      : filtered;
   const paged = sorted.slice((page - 1) * pageSize, page * pageSize);
+
+  const isTlsView = filter === "kubernetes.io/tls";
 
   return (
     <div className="page-shell-col">
@@ -330,9 +456,25 @@ export function SecretsPage() {
           <h1 className="text-[21px] font-bold">{t("secrets")}</h1>
           <Badge tone="neu">{filtered.length}</Badge>
         </div>
-        <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-          {t("config.createSecret")}
-        </Button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            size="sm"
+            onClick={() => {
+              setRenewTarget(null);
+              setRenewOpen(true);
+            }}
+          >
+            {t("tls.renewByDomain")}
+          </Button>
+          {cmStatus?.installed && cmIssuers.length > 0 && (
+            <Button size="sm" onClick={() => setCmIssueOpen(true)}>
+              {t("tls.issueLetsEncrypt")}
+            </Button>
+          )}
+          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+            {t("config.createSecret")}
+          </Button>
+        </div>
       </div>
       <TableToolbar
         searchValue={q}
@@ -340,7 +482,19 @@ export function SecretsPage() {
         searchPlaceholder="Filter Secret name or type..."
         filters={
           <div className="flex gap-1.5 flex-wrap">
-            {([["ALL", "All"], ["Opaque", "Opaque"], ["kubernetes.io/tls", "TLS"], ["kubernetes.io/dockerconfigjson", "Registry"]] as const).map(([v, lbl]) => (
+            {(
+              [
+                ["ALL", t("config.filterAll")],
+                ["Opaque", "Opaque"],
+                ["kubernetes.io/tls", "TLS"],
+                ["Registry", t("config.filterRegistry")],
+                ["kubernetes.io/basic-auth", t("config.filterBasicAuth")],
+                ["kubernetes.io/ssh-auth", t("config.filterSsh")],
+                ["kubernetes.io/service-account-token", t("config.filterSaToken")],
+                ["bootstrap.kubernetes.io/token", t("config.filterBootstrap")],
+                ["Custom", t("config.filterCustom")]
+              ] as const
+            ).map(([v, lbl]) => (
               <Chip key={v} active={filter === v} onClick={() => { setFilter(v); setPage(1); }}>
                 {lbl}
               </Chip>
@@ -348,7 +502,7 @@ export function SecretsPage() {
           </div>
         }
         rightActions={
-          !needsNs && secQuery.dataUpdatedAt > 0 ? (
+          secQuery.dataUpdatedAt > 0 ? (
             <span className="text-[11.5px] text-[var(--fg-muted)] mono hidden sm:inline">
               {t("config.updatedAgo", { age: formatAge(new Date(secQuery.dataUpdatedAt).toISOString(), nowMs) })}
             </span>
@@ -360,9 +514,7 @@ export function SecretsPage() {
         }}
       />
 
-      {needsNs ? (
-        <EmptyState title={t("config.selectNamespaceTitle")} description={t("config.selectNamespaceSecretsBody")} />
-      ) : secQuery.isLoading ? (
+      {secQuery.isLoading ? (
         <TableLoadingState />
       ) : secQuery.isError ? (
         <ResourceErrorState error={secQuery.error} onRetry={() => void secQuery.refetch()} />
@@ -381,32 +533,80 @@ export function SecretsPage() {
               width: "24%",
               sortKey: "name",
               render: (s) => (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/secrets/${encodeURIComponent(s.ns)}/${encodeURIComponent(s.name)}`)}
-                  className="mono text-[var(--accent)] hover:underline bg-transparent border-0 p-0 cursor-pointer font-semibold"
-                >
-                  {s.name}
-                </button>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/secrets/${encodeURIComponent(s.ns)}/${encodeURIComponent(s.name)}`)}
+                    className="mono text-[var(--accent)] hover:underline bg-transparent border-0 p-0 cursor-pointer font-semibold truncate"
+                  >
+                    {s.name}
+                  </button>
+                  {s.immutable && <Badge tone="warn">Immutable</Badge>}
+                </div>
               )
             },
-            { key: "ns", label: "NS", width: "14%", sortKey: "ns", render: (s) => <span className="mono">{s.ns}</span> },
-            { key: "type", label: "Type", width: "28%", sortKey: "type", render: (s) => <span className="mono text-[12px]">{s.type}</span> },
-            { key: "keys", label: "Keys", width: "10%", sortKey: "keys", render: (s) => <span className="mono">{Object.keys(s.data).length}</span> },
+            { key: "ns", label: "NS", width: "12%", sortKey: "ns", render: (s) => <span className="mono">{s.ns}</span> },
+            ...(isTlsView
+              ? [
+                  {
+                    key: "domains",
+                    label: t("tls.domainsCol"),
+                    width: "24%",
+                    render: (s: (typeof secrets)[number]) => (
+                      <span className="mono text-[11.5px] truncate block max-w-[240px]">
+                        {s.tlsSummary?.subjectAlternativeNames?.length
+                          ? s.tlsSummary.subjectAlternativeNames.join(", ")
+                          : s.certCn || "-"}
+                      </span>
+                    )
+                  },
+                  {
+                    key: "source",
+                    label: t("tls.sourceCol"),
+                    width: "14%",
+                    render: (s: (typeof secrets)[number]) => {
+                      const cm = cmCerts.find((c) => c.namespace === s.ns && c.secretName === s.name);
+                      if (!cm) return <Badge tone="neu">{t("tls.sourceManual")}</Badge>;
+                      return (
+                        <Badge tone={cm.ready ? "ok" : cm.challengeError ? "err" : "warn"}>
+                          {t("tls.sourceCertManager")} · {cm.ready ? "Ready" : cm.issuing ? "Issuing" : "Error"}
+                        </Badge>
+                      );
+                    }
+                  }
+                ]
+              : [
+                  { key: "type", label: "Type", width: "26%", sortKey: "type", render: (s: (typeof secrets)[number]) => <span className="mono text-[12px]">{s.type}</span> },
+                  { key: "keys", label: "Keys", width: "10%", sortKey: "keys", render: (s: (typeof secrets)[number]) => <span className="mono">{getSecretKeyCount(s)}</span> }
+                ]),
             {
               key: "cert",
               label: "Cert Expiry",
-              width: "12%",
+              width: "10%",
               render: (s) => (s.certDaysLeft !== null ? <Badge tone={s.certDaysLeft < 30 ? "warn" : "ok"}>{s.certDaysLeft}d</Badge> : "-")
             },
             {
               key: "actions",
               label: "Actions",
-              width: "12%",
+              width: "16%",
               render: (s) => (
-                <Button size="sm" onClick={() => navigate(`/secrets/${encodeURIComponent(s.ns)}/${encodeURIComponent(s.name)}`)}>
-                  Inspect
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button size="sm" onClick={() => navigate(`/secrets/${encodeURIComponent(s.ns)}/${encodeURIComponent(s.name)}`)}>
+                    Inspect
+                  </Button>
+                  {s.type === "kubernetes.io/tls" && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => {
+                        setRenewTarget(s);
+                        setRenewOpen(true);
+                      }}
+                    >
+                      Renew
+                    </Button>
+                  )}
+                </div>
               )
             }
           ]}
@@ -425,12 +625,13 @@ export function SecretsPage() {
             <Button onClick={() => setCreateOpen(false)}>{t("common.cancel")}</Button>
             <Button
               variant="primary"
-              disabled={!newName.trim() || busy}
+              disabled={!newName.trim() || !effectiveType || busy}
               onClick={async () => {
-                const targetNs = activeNs === "ALL" ? "default" : activeNs;
+                const targetNs = activeNs === "ALL" ? createNs.trim() || "default" : activeNs;
+                const { fields, opts } = buildTypedPayload();
                 setBusy(true);
                 try {
-                  await velaApi.createSecret(targetNs, newName.trim(), newType, buildTypedFields());
+                  await velaApi.createSecret(targetNs, newName.trim(), effectiveType, fields, opts);
                   await queryClient.invalidateQueries({ queryKey: ["secrets"] });
                   setCreateOpen(false);
                   addToast(t("config.created", { name: newName.trim() }));
@@ -446,7 +647,13 @@ export function SecretsPage() {
           </>
         }
       >
-        <div className="grid gap-3">
+        <div className="grid gap-3 max-h-[65vh] overflow-y-auto pr-1">
+          {activeNs === "ALL" && (
+            <div>
+              <label className="block text-[12px] mb-1 font-semibold">Namespace</label>
+              <Input className="mono" value={createNs} onChange={(e) => setCreateNs(e.target.value)} placeholder="default" />
+            </div>
+          )}
           <div>
             <label className="block text-[12px] mb-1 font-semibold">Name</label>
             <Input className="mono" value={newName} onChange={(e) => setNewName(e.target.value)} />
@@ -457,19 +664,69 @@ export function SecretsPage() {
               searchable={false}
               value={newType}
               onChange={setNewType}
-              options={SECRET_TYPES.map((x) => ({ value: x, label: x }))}
+              options={[
+                ...BUILTIN_SECRET_TYPES.map((x) => ({ value: x, label: x })),
+                { value: CUSTOM_SECRET_TYPE_VALUE, label: `${t("config.customType")}...` }
+              ]}
             />
           </div>
 
-          {newType === "Opaque" && (
-            <div className="grid grid-cols-2 gap-2">
+          {newType === CUSTOM_SECRET_TYPE_VALUE && (
+            <div>
+              <label className="block text-[12px] mb-1 font-semibold">{t("config.customType")}</label>
+              <Input
+                className="mono"
+                value={customTypeInput}
+                onChange={(e) => setCustomTypeInput(e.target.value)}
+                placeholder={t("config.customTypePlaceholder")}
+              />
+            </div>
+          )}
+
+          <label className="flex items-center gap-2 text-[12.5px] cursor-pointer">
+            <Checkbox checked={newImmutable} onChange={(e) => setNewImmutable(e.target.checked)} />
+            <span>{t("config.immutable")}</span>
+          </label>
+
+          {(newType === "Opaque" || newType === CUSTOM_SECRET_TYPE_VALUE) && (
+            <div className="grid gap-2">
+              {kvRows.map((row, idx) => (
+                <div key={idx} className="grid grid-cols-[1fr_1fr_auto_auto] gap-1.5 items-center">
+                  <Input
+                    className="mono text-[12px]"
+                    value={row.key}
+                    onChange={(e) => setKvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)))}
+                    placeholder="KEY"
+                  />
+                  <Input
+                    type={row.show ? "text" : "password"}
+                    className="mono text-[12px]"
+                    value={row.value}
+                    onChange={(e) => setKvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
+                    placeholder="Value"
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setKvRows((prev) => prev.map((r, i) => (i === idx ? { ...r, show: !r.show } : r)))}
+                  >
+                    {row.show ? t("common.hide") : t("common.reveal")}
+                  </Button>
+                  {kvRows.length > 1 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setKvRows((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      ×
+                    </Button>
+                  )}
+                </div>
+              ))}
               <div>
-                <label className="block text-[12px] mb-1 font-semibold">Key</label>
-                <Input className="mono" value={opaqueKey} onChange={(e) => setOpaqueKey(e.target.value)} />
-              </div>
-              <div>
-                <label className="block text-[12px] mb-1 font-semibold">Value</label>
-                <Input type="password" className="mono" value={opaqueVal} onChange={(e) => setOpaqueVal(e.target.value)} />
+                <Button size="sm" onClick={() => setKvRows((prev) => [...prev, { key: "", value: "", show: false }])}>
+                  {t("config.addRow")}
+                </Button>
               </div>
             </div>
           )}
@@ -484,58 +741,174 @@ export function SecretsPage() {
                 <label className="block text-[12px] mb-1 font-semibold">tls.key (PEM)</label>
                 <Textarea className="mono min-h-[70px]" value={tlsKey} onChange={(e) => setTlsKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----" />
               </div>
+              <div>
+                <label className="block text-[12px] mb-1 font-semibold">ca.crt (PEM, optional)</label>
+                <Textarea className="mono min-h-[55px]" value={tlsCa} onChange={(e) => setTlsCa(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" />
+              </div>
             </div>
           )}
 
-          {newType === "kubernetes.io/dockerconfigjson" && (
-            <div className="grid grid-cols-2 gap-2">
-              <div className="col-span-2">
-                <label className="block text-[12px] mb-1 font-semibold">Registry Server</label>
-                <Input className="mono" value={regServer} onChange={(e) => setRegServer(e.target.value)} />
+          {(newType === "kubernetes.io/dockerconfigjson" || newType === "kubernetes.io/dockercfg") && (
+            <div className="grid gap-2.5">
+              <div className="flex gap-1.5">
+                <Chip active={regMode === "builder"} onClick={() => setRegMode("builder")}>
+                  {t("config.registryBuilder")}
+                </Chip>
+                <Chip active={regMode === "raw"} onClick={() => setRegMode("raw")}>
+                  {t("config.rawJson")}
+                </Chip>
               </div>
-              <div>
-                <label className="block text-[12px] mb-1 font-semibold">Username</label>
-                <Input className="mono" value={regUser} onChange={(e) => setRegUser(e.target.value)} />
-              </div>
-              <div>
-                <label className="block text-[12px] mb-1 font-semibold">Password / Token</label>
-                <Input type="password" className="mono" value={regPass} onChange={(e) => setRegPass(e.target.value)} />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-[12px] mb-1 font-semibold">Email (optional)</label>
-                <Input className="mono" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} />
-              </div>
+              {regMode === "builder" ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="col-span-2">
+                    <label className="block text-[12px] mb-1 font-semibold">Registry Server</label>
+                    <Input className="mono" value={regServer} onChange={(e) => setRegServer(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] mb-1 font-semibold">Username</label>
+                    <Input className="mono" value={regUser} onChange={(e) => setRegUser(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="block text-[12px] mb-1 font-semibold">Password / Token</label>
+                    <Input type="password" className="mono" value={regPass} onChange={(e) => setRegPass(e.target.value)} />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[12px] mb-1 font-semibold">Email (optional)</label>
+                    <Input className="mono" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[12px] mb-1 font-semibold">
+                    {newType === "kubernetes.io/dockercfg" ? ".dockercfg (JSON)" : ".dockerconfigjson (JSON)"}
+                  </label>
+                  <Textarea
+                    className="mono min-h-[95px]"
+                    value={regRawJson}
+                    onChange={(e) => setRegRawJson(e.target.value)}
+                    placeholder={newType === "kubernetes.io/dockercfg" ? '{"https://index.docker.io/v1/":{"auth":"..."}}' : '{"auths":{"https://index.docker.io/v1/":{"auth":"..."}}}'}
+                  />
+                </div>
+              )}
             </div>
           )}
 
           {newType === "kubernetes.io/basic-auth" && (
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[12px] mb-1 font-semibold">username</label>
-                <Input className="mono" value={basicUser} onChange={(e) => setBasicUser(e.target.value)} />
-              </div>
-              <div>
-                <label className="block text-[12px] mb-1 font-semibold">password</label>
-                <Input type="password" className="mono" value={basicPass} onChange={(e) => setBasicPass(e.target.value)} />
+            <div className="grid gap-2">
+              <div className="text-[11.5px] text-[var(--fg-muted)]">{t("config.basicAuthHint")}</div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[12px] mb-1 font-semibold">username</label>
+                  <Input className="mono" value={basicUser} onChange={(e) => setBasicUser(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-[12px] mb-1 font-semibold">password</label>
+                  <Input type="password" className="mono" value={basicPass} onChange={(e) => setBasicPass(e.target.value)} />
+                </div>
               </div>
             </div>
           )}
 
           {newType === "kubernetes.io/ssh-auth" && (
-            <div>
-              <label className="block text-[12px] mb-1 font-semibold">ssh-privatekey</label>
-              <Textarea className="mono min-h-[80px]" value={sshPrivateKey} onChange={(e) => setSshPrivateKey(e.target.value)} />
+            <div className="grid gap-2">
+              <div>
+                <label className="block text-[12px] mb-1 font-semibold">ssh-privatekey</label>
+                <Textarea className="mono min-h-[75px]" value={sshPrivateKey} onChange={(e) => setSshPrivateKey(e.target.value)} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" />
+              </div>
+              <div>
+                <label className="block text-[12px] mb-1 font-semibold">ssh-publickey (optional)</label>
+                <Input className="mono" value={sshPublicKey} onChange={(e) => setSshPublicKey(e.target.value)} placeholder="ssh-ed25519 AAAA..." />
+              </div>
+              <div>
+                <label className="block text-[12px] mb-1 font-semibold">known_hosts (optional)</label>
+                <Textarea className="mono min-h-[55px]" value={sshKnownHosts} onChange={(e) => setSshKnownHosts(e.target.value)} />
+              </div>
             </div>
           )}
 
           {newType === "kubernetes.io/service-account-token" && (
-            <div>
-              <label className="block text-[12px] mb-1 font-semibold">token</label>
-              <Textarea className="mono min-h-[70px]" value={saToken} onChange={(e) => setSaToken(e.target.value)} />
+            <div className="grid gap-2">
+              <div>
+                <label className="block text-[12px] mb-1 font-semibold">{t("config.serviceAccountName")}</label>
+                <Input className="mono" value={saName} onChange={(e) => setSaName(e.target.value)} placeholder="default" />
+                <div className="text-[11px] text-[var(--fg-muted)] mt-1">{t("config.serviceAccountHint")}</div>
+              </div>
+              <div>
+                <label className="block text-[12px] mb-1 font-semibold">token (optional)</label>
+                <Textarea className="mono min-h-[60px]" value={saToken} onChange={(e) => setSaToken(e.target.value)} />
+              </div>
+              <div>
+                <label className="block text-[12px] mb-1 font-semibold">ca.crt (optional)</label>
+                <Textarea className="mono min-h-[50px]" value={saCaCrt} onChange={(e) => setSaCaCrt(e.target.value)} />
+              </div>
+            </div>
+          )}
+
+          {newType === "bootstrap.kubernetes.io/token" && (
+            <div className="grid gap-2">
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <label className="block text-[12px] mb-1 font-semibold">token-id (6 alnum)</label>
+                  <Input className="mono" value={bsTokenId} onChange={(e) => setBsTokenId(e.target.value)} maxLength={6} />
+                </div>
+                <div className="flex-1">
+                  <label className="block text-[12px] mb-1 font-semibold">token-secret (16 alnum)</label>
+                  <Input className="mono" value={bsTokenSecret} onChange={(e) => setBsTokenSecret(e.target.value)} maxLength={16} />
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setBsTokenId(generateBootstrapTokenPart(6));
+                    setBsTokenSecret(generateBootstrapTokenPart(16));
+                  }}
+                >
+                  {t("config.generateToken")}
+                </Button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[12px] mb-1 font-semibold">description (optional)</label>
+                  <Input className="mono" value={bsDesc} onChange={(e) => setBsDesc(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-[12px] mb-1 font-semibold">expiration (RFC3339, optional)</label>
+                  <Input className="mono" value={bsExp} onChange={(e) => setBsExp(e.target.value)} placeholder="2026-12-31T23:59:59Z" />
+                </div>
+              </div>
+              <div className="flex items-center gap-4 flex-wrap">
+                <label className="flex items-center gap-1.5 text-[12px] cursor-pointer">
+                  <Checkbox checked={bsAuth} onChange={(e) => setBsAuth(e.target.checked)} />
+                  <span className="mono">usage-bootstrap-authentication</span>
+                </label>
+                <label className="flex items-center gap-1.5 text-[12px] cursor-pointer">
+                  <Checkbox checked={bsSign} onChange={(e) => setBsSign(e.target.checked)} />
+                  <span className="mono">usage-bootstrap-signing</span>
+                </label>
+              </div>
+              <div>
+                <label className="block text-[12px] mb-1 font-semibold">auth-extra-groups (optional)</label>
+                <Input className="mono" value={bsGroups} onChange={(e) => setBsGroups(e.target.value)} placeholder="system:bootstrappers:worker" />
+              </div>
             </div>
           )}
         </div>
       </Dialog>
+
+      <TlsRenewDialog
+        open={renewOpen}
+        onClose={() => setRenewOpen(false)}
+        initialTarget={renewTarget}
+        allTlsSecrets={allTlsSecrets}
+        ingresses={ingresses}
+        certManagerCerts={cmCerts}
+      />
+      <CertManagerIssueDialog
+        open={cmIssueOpen}
+        onClose={() => setCmIssueOpen(false)}
+        defaultNamespace={activeNs}
+        issuers={cmIssuers}
+        ingresses={ingresses}
+      />
     </div>
   );
 }
@@ -585,7 +958,35 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
   const [revealConfirmKey, setRevealConfirmKey] = React.useState<string | null>(null);
   const [b64Mode, setB64Mode] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [renewOpen, setRenewOpen] = React.useState(false);
+  const [cmEditOpen, setCmEditOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+
+  const isTlsSecret = isSecret && (item as { type?: string } | undefined)?.type === "kubernetes.io/tls";
+  const cmStatusQuery = useQuery({
+    queryKey: ["cert-manager", "status", resolvedNs],
+    queryFn: () => velaApi.getCertManagerStatus(resolvedNs),
+    enabled: Boolean(isTlsSecret),
+    retry: false
+  });
+  const cmCertsQuery = useQuery({
+    queryKey: ["cert-manager", "certificates", resolvedNs],
+    queryFn: () => velaApi.getCertManagerCertificates(resolvedNs),
+    enabled: Boolean(isTlsSecret),
+    retry: false
+  });
+  const allSecretsQuery = useQuery({
+    queryKey: ["secrets", "ALL"],
+    queryFn: () => velaApi.getSecrets({ namespace: "ALL" }),
+    enabled: Boolean(isTlsSecret && renewOpen),
+    retry: false
+  });
+  const ingressesQuery = useQuery({
+    queryKey: ["ingresses", resolvedNs],
+    queryFn: () => velaApi.getIngresses({ namespace: resolvedNs }),
+    enabled: Boolean(isTlsSecret && (renewOpen || cmEditOpen)),
+    retry: false
+  });
 
   React.useEffect(() => {
     if (item) {
@@ -694,6 +1095,15 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
     });
   };
 
+  const secretItem = isSecret ? (item as import("@/api/types").SecretItem) : null;
+  const isImmutable = Boolean(item.immutable);
+  const saAnnotation = secretItem?.annotations?.["kubernetes.io/service-account.name"];
+  const tlsSummary = secretItem?.tlsSummary ?? null;
+  const cmCerts = cmCertsQuery.data?.items || [];
+  const managedCmCert = secretItem ? cmCerts.find((c) => c.namespace === item.ns && c.secretName === item.name) || null : null;
+  const cmIssuers = [...(cmStatusQuery.data?.clusterIssuers || []), ...(cmStatusQuery.data?.issuers || [])];
+  const allTlsSecrets = (allSecretsQuery.data?.items || (secretItem ? [secretItem] : [])).filter((s) => s.type === "kubernetes.io/tls");
+
   return (
     <div className="page-shell-col">
       <div className="text-[12px] text-[var(--fg-muted)] mb-1 shrink-0">
@@ -711,10 +1121,12 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
         <div className="flex items-center gap-2.5 flex-wrap">
           <h1 className="text-[21px] font-bold mono">{item.name}</h1>
           <Badge tone="neu">{item.ns}</Badge>
-          {isSecret && <Badge tone="neu">{(item as { type: string }).type}</Badge>}
-          {isSecret && (item as { certDaysLeft: number | null }).certDaysLeft !== null && (
-            <Badge tone={(item as { certDaysLeft: number }).certDaysLeft < 30 ? "warn" : "ok"}>
-              TLS {(item as { certDaysLeft: number }).certDaysLeft}d
+          {secretItem && <Badge tone="neu">{secretItem.type}</Badge>}
+          {isImmutable && <Badge tone="warn">{t("config.immutable")}</Badge>}
+          {saAnnotation && <Badge tone="ok">SA: {saAnnotation}</Badge>}
+          {secretItem && secretItem.certDaysLeft !== null && (
+            <Badge tone={secretItem.certDaysLeft < 30 ? "warn" : "ok"}>
+              TLS {secretItem.certDaysLeft}d
             </Badge>
           )}
           <span className="text-[12px] text-[var(--accent)] font-semibold">
@@ -765,6 +1177,67 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
         </div>
       ) : (
         <>
+          {isImmutable && (
+            <div className="mb-2.5 px-3 py-2 rounded-lg border border-[var(--warn-bd)] bg-[var(--warn-soft)] text-[var(--warn)] text-[12px] shrink-0">
+              {t("config.immutableNotice")}
+            </div>
+          )}
+          {tlsSummary && (
+            <div className="mb-2.5 p-3 rounded-lg bg-[var(--glass-subtle)] border border-[var(--border)] shrink-0">
+              <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11.5px] font-bold uppercase text-[var(--fg-muted)]">{t("config.tlsSummary")}</span>
+                  <Badge tone={tlsSummary.daysLeft < 30 ? "warn" : "ok"}>
+                    {t("config.tlsDaysLeft")}: {tlsSummary.daysLeft}d
+                  </Badge>
+                  {managedCmCert && (
+                    <Badge tone={managedCmCert.ready ? "ok" : managedCmCert.challengeError ? "err" : "warn"}>
+                      {t("tls.sourceCertManager")} · {managedCmCert.ready ? "Ready" : managedCmCert.issuing ? "Issuing" : "Error"}
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {!isImmutable && (
+                    <Button size="sm" variant="primary" onClick={() => setRenewOpen(true)}>
+                      {t("tls.renewAction")}
+                    </Button>
+                  )}
+                  {managedCmCert && cmIssuers.length > 0 && (
+                    <Button size="sm" onClick={() => setCmEditOpen(true)}>
+                      {t("tls.editDomains")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-2 text-[12px]">
+                <div>
+                  <span className="text-[var(--fg-muted)]">{t("config.tlsSubject")}:</span>{" "}
+                  <span className="mono">{tlsSummary.subject || "-"}</span>
+                </div>
+                <div>
+                  <span className="text-[var(--fg-muted)]">{t("tls.issuer")}:</span>{" "}
+                  <span className="mono">{tlsSummary.issuer || "-"}</span>
+                </div>
+                <div>
+                  <span className="text-[var(--fg-muted)]">{t("config.tlsValidFrom")}:</span>{" "}
+                  <span className="mono">{tlsSummary.notBefore ? formatDateTime(tlsSummary.notBefore, lang) : "-"}</span>
+                </div>
+                <div>
+                  <span className="text-[var(--fg-muted)]">{t("config.tlsExpiresAt")}:</span>{" "}
+                  <span className="mono">{tlsSummary.notAfter ? formatDateTime(tlsSummary.notAfter, lang) : "-"}</span>
+                </div>
+                <div>
+                  <span className="text-[var(--fg-muted)]">{t("config.tlsSans")}:</span>{" "}
+                  <span className="mono">{tlsSummary.subjectAlternativeNames.length ? tlsSummary.subjectAlternativeNames.join(", ") : "-"}</span>
+                </div>
+              </div>
+              {managedCmCert?.challengeError && (
+                <div className="mt-2 px-2.5 py-1.5 rounded border border-[var(--err-bd)] bg-[var(--err-soft)] text-[var(--err)] text-[12px]">
+                  {managedCmCert.challengeError}
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-3">
         <div className="card glass flex flex-col min-h-0 !p-3">
           <div className="flex gap-1.5 mb-2">
@@ -777,6 +1250,7 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
             <Button
               size="sm"
               aria-label="New key"
+              disabled={isImmutable}
               onClick={() => {
                 setNewKeyInput("");
                 setNewKeyVal("");
@@ -904,6 +1378,7 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
                   <Button
                     size="sm"
                     variant="ghost"
+                    disabled={isImmutable}
                     onClick={() => {
                       const next = { ...draft };
                       delete next[selKey];
@@ -926,7 +1401,9 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
                       <label className="block mono text-[12px] mb-1">Revealed Value (auto-hides in {rem}s)</label>
                       <Textarea
                         value={b64Mode ? btoa(val) : val}
+                        readOnly={isImmutable}
                         onChange={(e) => {
+                          if (isImmutable) return;
                           const nextPlain = b64Mode ? atob(e.target.value) : e.target.value;
                           setRevealedValues((rv) => ({ ...rv, [selKey]: nextPlain }));
                           setDraft((d) => ({ ...d, [selKey]: nextPlain }));
@@ -965,7 +1442,7 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
                 <div className="grid gap-3 content-start">
                   <div>
                     <label className="block text-[12px] font-semibold mb-1">Value (Single-line)</label>
-                    <Input className="mono" value={val} onChange={(e) => setDraft({ ...draft, [selKey]: e.target.value })} />
+                    <Input className="mono" value={val} readOnly={isImmutable} onChange={(e) => !isImmutable && setDraft({ ...draft, [selKey]: e.target.value })} />
                   </div>
                 </div>
               )}
@@ -1038,7 +1515,7 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
           <Button
             size="sm"
             variant="primary"
-            disabled={dirtyCount === 0 || busy}
+            disabled={isImmutable || dirtyCount === 0 || busy}
             onClick={async () => {
               setBusy(true);
               try {
@@ -1130,6 +1607,29 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
           }
         }}
       />
+
+      {secretItem && (
+        <>
+          <TlsRenewDialog
+            open={renewOpen}
+            onClose={() => setRenewOpen(false)}
+            initialTarget={secretItem}
+            allTlsSecrets={allTlsSecrets}
+            ingresses={ingressesQuery.data?.items || []}
+            certManagerCerts={cmCerts}
+            onRenewed={() => void activeQuery.refetch()}
+          />
+          <CertManagerIssueDialog
+            open={cmEditOpen}
+            onClose={() => setCmEditOpen(false)}
+            defaultNamespace={item.ns}
+            existingCert={managedCmCert}
+            issuers={cmIssuers}
+            ingresses={ingressesQuery.data?.items || []}
+            onIssued={() => void activeQuery.refetch()}
+          />
+        </>
+      )}
     </div>
   );
 }

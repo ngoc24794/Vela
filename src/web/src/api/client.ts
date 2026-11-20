@@ -18,6 +18,8 @@ import type {
   AuditEntry,
   AuthPreferences,
   AuthUserProfile,
+  CertManagerCertificate,
+  CertManagerStatus,
   ClusterNode,
   ConfigMapItem,
   DeploymentItem,
@@ -32,9 +34,14 @@ import type {
   PaginatedResult,
   PermissionMatrixRow,
   PodItem,
+  RenewTlsSecretRequest,
   ResourceYamlResult,
   SecretItem,
+  SecretUpsertOptions,
   ServiceItem,
+  TlsInspectRequest,
+  TlsInspectResponse,
+  UpsertCertManagerCertificateRequest,
   UserItem,
   YamlApplyResult
 } from "./types";
@@ -164,13 +171,37 @@ export interface VelaApiClient {
   getSecrets(params?: K8sListParams): Promise<K8sListResult<SecretItem>>;
   getSecretDetail(ns: string, name: string): Promise<SecretItem>;
   revealSecret(ns: string, name: string, keys?: string[]): Promise<Record<string, string>>;
-  createSecret(ns: string, name: string, type: string, fields: Record<string, string>): Promise<SecretItem>;
-  saveSecret(ns: string, name: string, type: string, fields: Record<string, string>, resourceVersion?: string): Promise<SecretItem>;
+  createSecret(ns: string, name: string, type: string, fields: Record<string, string>, opts?: SecretUpsertOptions): Promise<SecretItem>;
+  saveSecret(ns: string, name: string, type: string, fields: Record<string, string>, resourceVersion?: string, opts?: SecretUpsertOptions): Promise<SecretItem>;
+  inspectTls(req: TlsInspectRequest): Promise<TlsInspectResponse>;
+  renewTlsSecret(ns: string, name: string, req: RenewTlsSecretRequest): Promise<SecretItem>;
+  getCertManagerStatus(namespace?: string): Promise<CertManagerStatus>;
+  getCertManagerCertificates(namespace?: string): Promise<{ installed: boolean; items: CertManagerCertificate[] }>;
+  upsertCertManagerCertificate(
+    ns: string,
+    req: UpsertCertManagerCertificateRequest
+  ): Promise<{ certificate: CertManagerCertificate; ingressAttached: boolean }>;
 }
 
 const podsStore = [...MOCK_PODS];
 const configMapsStore = [...MOCK_CONFIGMAPS];
 const secretsStore = [...MOCK_SECRETS];
+const certManagerCertsStore: CertManagerCertificate[] = [
+  {
+    name: "ingress-wildcard-tls",
+    namespace: "prod",
+    secretName: "ingress-wildcard-tls",
+    issuerName: "letsencrypt-prod",
+    issuerKind: "ClusterIssuer",
+    dnsNames: ["*.vela.example.com", "api.vela.example.com"],
+    ready: true,
+    issuing: false,
+    statusMessage: "Certificate is up to date and has not expired",
+    notAfter: new Date(Date.now() + 64 * 86_400_000).toISOString(),
+    renewalTime: new Date(Date.now() + 34 * 86_400_000).toISOString(),
+    challengeError: null
+  }
+];
 const auditStore = [...MOCK_AUDIT];
 const usersStore: UserItem[] = MOCK_USERS.map((u, idx) => ({ ...u, id: `u-${idx + 1}` }));
 const groupsStore: GroupItem[] = [
@@ -200,6 +231,21 @@ function buildQuery(params: Record<string, string | number | undefined>) {
   return s ? `?${s}` : "";
 }
 
+export function normalizeAuthProfile(raw: unknown): AuthUserProfile {
+  const obj = (raw || {}) as Record<string, unknown>;
+  const nested = obj.user && typeof obj.user === "object" ? (obj.user as Record<string, unknown>) : obj;
+  return {
+    id: nested.id !== undefined && nested.id !== null ? String(nested.id) : undefined,
+    username: String(nested.username || ""),
+    displayName: nested.displayName !== undefined && nested.displayName !== null ? String(nested.displayName) : undefined,
+    velaRole: String(nested.velaRole || "vela-user"),
+    k8sGroups: Array.isArray(nested.k8sGroups) ? nested.k8sGroups.map(String) : [],
+    mustChangePassword: Boolean(obj.mustChangePassword ?? nested.mustChangePassword ?? false),
+    csrfToken: String(obj.csrfToken ?? nested.csrfToken ?? ""),
+    preferences: (nested.preferences ?? obj.preferences) as AuthPreferences | undefined
+  };
+}
+
 async function listAcrossNamespaces<T>(
   resourcePath: "deployments" | "pods" | "services" | "ingresses" | "configmaps" | "secrets",
   params: K8sListParams,
@@ -219,15 +265,23 @@ async function listAcrossNamespaces<T>(
 
   let nsNames: string[] = ["default"];
   try {
-    const nsList = await velaApi.getNamespaces({ limit: 50 });
-    if (nsList.items.length > 0) nsNames = nsList.items.slice(0, 20);
+    const nsList = await velaApi.getNamespaces({ limit: 200 });
+    if (nsList.items.length > 0) nsNames = nsList.items;
   } catch {
     // If namespace list is 403, fall back to "default"
   }
 
-  const results = await Promise.allSettled(
-    nsNames.map((n) => apiFetch<unknown>(`/api/v1/namespaces/${encodeURIComponent(n)}/${resourcePath}${qs}`).then((r) => mapK8sList(r, mapper)))
-  );
+  const results: PromiseSettledResult<K8sListResult<T>>[] = [];
+  const batchSize = 10;
+  for (let i = 0; i < nsNames.length; i += batchSize) {
+    const batch = nsNames.slice(i, i + batchSize);
+    const batchResults = await Promise.allSettled(
+      batch.map((n) =>
+        apiFetch<unknown>(`/api/v1/namespaces/${encodeURIComponent(n)}/${resourcePath}${qs}`).then((r) => mapK8sList(r, mapper))
+      )
+    );
+    results.push(...batchResults);
+  }
 
   const merged: T[] = [];
   let firstError: unknown = null;
@@ -247,10 +301,11 @@ async function listAcrossNamespaces<T>(
 export const velaApi: VelaApiClient = {
   async login(username, password) {
     if (!isMockMode()) {
-      const profile = await apiFetch<AuthUserProfile>("/api/v1/auth/login", {
+      const raw = await apiFetch<unknown>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({ username, password })
       });
+      const profile = normalizeAuthProfile(raw);
       if (profile.csrfToken) setApiCsrfToken(profile.csrfToken);
       return profile;
     }
@@ -285,7 +340,8 @@ export const velaApi: VelaApiClient = {
 
   async getMe() {
     if (!isMockMode()) {
-      const profile = await apiFetch<AuthUserProfile>("/api/v1/auth/me");
+      const raw = await apiFetch<unknown>("/api/v1/auth/me");
+      const profile = normalizeAuthProfile(raw);
       if (profile.csrfToken) setApiCsrfToken(profile.csrfToken);
       return profile;
     }
@@ -640,9 +696,9 @@ export const velaApi: VelaApiClient = {
       );
       return mapK8sList(raw, mapEventDto);
     }
-    const items = MOCK_EVENTS.filter((e) => !params.namespace || params.namespace === "ALL" || e.ns === params.namespace).filter(
-      (e) => !params.type || params.type === "ALL" || e.type === params.type
-    );
+    const items = MOCK_EVENTS.filter((e) => !params.namespace || params.namespace === "ALL" || e.ns === params.namespace)
+      .filter((e) => !params.type || params.type === "ALL" || e.type === params.type)
+      .filter((e) => !params.involvedObjectName || e.obj.toLowerCase().includes(params.involvedObjectName.toLowerCase()));
     return { items, continueToken: null, resourceVersion: "mock-rv" };
   },
 
@@ -689,7 +745,10 @@ export const velaApi: VelaApiClient = {
     if (!isMockMode()) {
       return listAcrossNamespaces("pods", params, mapPodDto);
     }
-    const items = podsStore.filter((p) => !params.namespace || params.namespace === "ALL" || p.ns === params.namespace);
+    const nodeMatch = params.fieldSelector?.match(/spec\.nodeName=([^\s,]+)/);
+    const items = podsStore
+      .filter((p) => !params.namespace || params.namespace === "ALL" || p.ns === params.namespace)
+      .filter((p) => !nodeMatch || p.node === nodeMatch[1]);
     return { items, continueToken: null, resourceVersion: "mock-rv" };
   },
 
@@ -1110,37 +1169,198 @@ export const velaApi: VelaApiClient = {
     return out;
   },
 
-  async createSecret(ns, name, type, fields) {
+  async createSecret(ns, name, type, fields, opts) {
     if (!isMockMode()) {
+      const body: Record<string, unknown> = { name, type, fields };
+      if (opts?.annotations && Object.keys(opts.annotations).length > 0) body.annotations = opts.annotations;
+      if (opts?.immutable !== undefined) body.immutable = opts.immutable;
+      if (opts?.dockerRegistry) body.dockerRegistry = opts.dockerRegistry;
       const raw = await apiFetch<unknown>(`/api/v1/namespaces/${encodeURIComponent(ns)}/secrets`, {
         method: "POST",
-        body: JSON.stringify({ name, type, fields })
+        body: JSON.stringify(body)
       });
       return mapSecretDto(raw);
+    }
+    const resolvedFields = { ...fields };
+    if (opts?.dockerRegistry && Object.keys(resolvedFields).length === 0) {
+      const { server, username, password, email } = opts.dockerRegistry;
+      const auth = btoa(`${username}:${password}`);
+      if (type === "kubernetes.io/dockercfg") {
+        resolvedFields[".dockercfg"] = JSON.stringify({ [server]: { username, password, email: email || "", auth } });
+      } else {
+        resolvedFields[".dockerconfigjson"] = JSON.stringify({ auths: { [server]: { username, password, email: email || "", auth } } });
+      }
     }
     const created: SecretItem = {
       name,
       ns,
       type,
+      immutable: Boolean(opts?.immutable),
+      annotations: opts?.annotations,
       age: "just now",
       certDaysLeft: type === "kubernetes.io/tls" ? 90 : null,
       usedByPods: [],
-      data: { ...fields }
+      data: resolvedFields,
+      keyCount: Object.keys(resolvedFields).length
     };
     secretsStore.unshift(created);
     return created;
   },
 
-  async saveSecret(ns, name, type, fields, resourceVersion) {
+  async saveSecret(ns, name, type, fields, resourceVersion, opts) {
     if (!isMockMode()) {
+      const body: Record<string, unknown> = { type, fields, resourceVersion };
+      if (opts?.annotations && Object.keys(opts.annotations).length > 0) body.annotations = opts.annotations;
+      if (opts?.immutable !== undefined) body.immutable = opts.immutable;
+      if (opts?.dockerRegistry) body.dockerRegistry = opts.dockerRegistry;
       const raw = await apiFetch<unknown>(`/api/v1/namespaces/${encodeURIComponent(ns)}/secrets/${encodeURIComponent(name)}`, {
         method: "PUT",
-        body: JSON.stringify({ type, fields, resourceVersion })
+        body: JSON.stringify(body)
       });
       return mapSecretDto(raw);
     }
     const sec = secretsStore.find((s) => s.name === name && (!ns || s.ns === ns));
-    if (sec) sec.data = { ...fields };
-    return sec || { name, ns, type, age: "just now", certDaysLeft: null, usedByPods: [], data: fields };
+    if (sec) {
+      sec.data = { ...fields };
+      sec.keyCount = Object.keys(fields).length;
+      if (opts?.annotations) sec.annotations = opts.annotations;
+      if (opts?.immutable !== undefined) sec.immutable = opts.immutable;
+    }
+    return sec || { name, ns, type, immutable: opts?.immutable, annotations: opts?.annotations, age: "just now", certDaysLeft: null, usedByPods: [], data: fields, keyCount: Object.keys(fields).length };
+  },
+
+  async inspectTls(req) {
+    if (!isMockMode()) {
+      return apiFetch<TlsInspectResponse>("/api/v1/tls/inspect", {
+        method: "POST",
+        headers: { "Cache-Control": "no-store" },
+        body: JSON.stringify(req)
+      });
+    }
+    if (req.pfxBase64) {
+      return {
+        valid: true,
+        keyPairMatch: true,
+        keyAlgorithm: "RSA 2048",
+        chainCount: 2,
+        subject: "CN=*.vela.example.com",
+        issuer: "CN=R10, O=Let's Encrypt",
+        notBefore: new Date(Date.now() - 86_400_000).toISOString(),
+        notAfter: new Date(Date.now() + 89 * 86_400_000).toISOString(),
+        daysLeft: 89,
+        subjectAlternativeNames: ["*.vela.example.com", "api.vela.example.com"],
+        warnings: [],
+        error: null,
+        extractedTlsCrt: "-----BEGIN CERTIFICATE-----\nMOCK\n-----END CERTIFICATE-----",
+        extractedTlsKey: "-----BEGIN PRIVATE KEY-----\nMOCK\n-----END PRIVATE KEY-----"
+      };
+    }
+    const crt = req.tlsCrt || "";
+    const key = req.tlsKey || "";
+    const hasCrt = crt.includes("BEGIN CERTIFICATE");
+    const hasKey = /BEGIN ([A-Z0-9 ]+)?PRIVATE KEY/.test(key);
+    const mismatch = key.includes("MISMATCH");
+    return {
+      valid: hasCrt && hasKey && !mismatch,
+      keyPairMatch: hasCrt && hasKey && !mismatch,
+      keyAlgorithm: "RSA 2048",
+      chainCount: (crt.match(/BEGIN CERTIFICATE/g) || []).length || 1,
+      subject: "CN=*.vela.example.com",
+      issuer: "CN=R10, O=Let's Encrypt",
+      notBefore: new Date(Date.now() - 86_400_000).toISOString(),
+      notAfter: new Date(Date.now() + 89 * 86_400_000).toISOString(),
+      daysLeft: 89,
+      subjectAlternativeNames: ["*.vela.example.com", "api.vela.example.com"],
+      warnings: !hasCrt ? ["Missing PEM certificate"] : !hasKey ? ["Missing PEM private key"] : [],
+      error: mismatch ? "Certificate public key does not match private key." : null
+    };
+  },
+
+  async renewTlsSecret(ns, name, req) {
+    if (!isMockMode()) {
+      const raw = await apiFetch<unknown>(`/api/v1/namespaces/${encodeURIComponent(ns)}/secrets/${encodeURIComponent(name)}/renew-tls`, {
+        method: "POST",
+        headers: { "Cache-Control": "no-store" },
+        body: JSON.stringify(req)
+      });
+      return mapSecretDto(raw);
+    }
+    const sec = secretsStore.find((s) => s.name === name && s.ns === ns);
+    const now = new Date();
+    const notAfter = new Date(Date.now() + 89 * 86_400_000).toISOString();
+    if (sec) {
+      if (req.tlsCrt) sec.data["tls.crt"] = req.tlsCrt;
+      if (req.tlsKey) sec.data["tls.key"] = req.tlsKey;
+      if (req.caCrt) sec.data["ca.crt"] = req.caCrt;
+      sec.certDaysLeft = 89;
+      sec.tlsSummary = {
+        subject: sec.certCn || "CN=*.vela.example.com",
+        issuer: "CN=R10, O=Let's Encrypt",
+        notBefore: now.toISOString(),
+        notAfter,
+        subjectAlternativeNames: ["*.vela.example.com", "api.vela.example.com"],
+        daysLeft: 89
+      };
+      return { ...sec };
+    }
+    throw new ApiError({ status: 404, errorCode: "K8S_NOT_FOUND", detail: `Secret ${ns}/${name} not found.` });
+  },
+
+  async getCertManagerStatus(namespace) {
+    if (!isMockMode()) {
+      return apiFetch<CertManagerStatus>(
+        `/api/v1/cert-manager/status${buildQuery({ namespace: namespace && namespace !== "ALL" ? namespace : undefined })}`
+      );
+    }
+    return {
+      installed: true,
+      clusterIssuers: [
+        { name: "letsencrypt-prod", kind: "ClusterIssuer", ready: true, statusMessage: "The ACME account was registered with the ACME server" },
+        { name: "letsencrypt-staging", kind: "ClusterIssuer", ready: true, statusMessage: "The ACME account was registered with the ACME server" }
+      ],
+      issuers: []
+    };
+  },
+
+  async getCertManagerCertificates(namespace) {
+    if (!isMockMode()) {
+      return apiFetch<{ installed: boolean; items: CertManagerCertificate[] }>(
+        `/api/v1/cert-manager/certificates${buildQuery({ namespace: namespace && namespace !== "ALL" ? namespace : undefined })}`
+      );
+    }
+    return {
+      installed: true,
+      items: certManagerCertsStore.filter((c) => !namespace || namespace === "ALL" || c.namespace === namespace)
+    };
+  },
+
+  async upsertCertManagerCertificate(ns, req) {
+    if (!isMockMode()) {
+      return apiFetch<{ certificate: CertManagerCertificate; ingressAttached: boolean }>(
+        `/api/v1/namespaces/${encodeURIComponent(ns)}/cert-manager/certificates`,
+        {
+          method: "POST",
+          body: JSON.stringify(req)
+        }
+      );
+    }
+    const cert: CertManagerCertificate = {
+      name: req.name,
+      namespace: ns,
+      secretName: req.secretName,
+      issuerName: req.issuerName,
+      issuerKind: req.issuerKind,
+      dnsNames: req.dnsNames,
+      ready: true,
+      issuing: false,
+      statusMessage: "Certificate is up to date",
+      notAfter: new Date(Date.now() + 89 * 86_400_000).toISOString(),
+      renewalTime: new Date(Date.now() + 59 * 86_400_000).toISOString(),
+      challengeError: null
+    };
+    const idx = certManagerCertsStore.findIndex((c) => c.name === req.name && c.namespace === ns);
+    if (idx >= 0) certManagerCertsStore[idx] = cert;
+    else certManagerCertsStore.unshift(cert);
+    return { certificate: cert, ingressAttached: Boolean(req.attachIngressName) };
   }
 };

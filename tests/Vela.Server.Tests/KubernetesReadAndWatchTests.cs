@@ -125,6 +125,79 @@ public sealed class KubernetesReadAndWatchTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Node_And_Pod_Dtos_Expose_Addresses_PodsCapacity_OwnerReferences_And_StartTime()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        await LoginAsync(client, "admin", "BootstrapTempPassword!123", "AdminStrong!123");
+
+        // Node list
+        var nodesResp = await client.GetAsync("/api/v1/nodes");
+        Assert.Equal(HttpStatusCode.OK, nodesResp.StatusCode);
+        var nodesJson = await nodesResp.Content.ReadFromJsonAsync<JsonElement>();
+        var firstNode = nodesJson.GetProperty("items")[0];
+        Assert.Equal("10.0.1.10", firstNode.GetProperty("internalIP").GetString());
+        Assert.Equal(2, firstNode.GetProperty("addresses").GetArrayLength());
+        Assert.Equal("InternalIP", firstNode.GetProperty("addresses")[0].GetProperty("type").GetString());
+        Assert.Equal("10.0.1.10", firstNode.GetProperty("addresses")[0].GetProperty("address").GetString());
+        Assert.Equal(110, firstNode.GetProperty("capacity").GetProperty("pods").GetInt32());
+        Assert.Equal(105, firstNode.GetProperty("allocatable").GetProperty("pods").GetInt32());
+
+        // Node detail
+        var nodeDetailResp = await client.GetAsync("/api/v1/nodes/node-1");
+        Assert.Equal(HttpStatusCode.OK, nodeDetailResp.StatusCode);
+        var nodeDetail = await nodeDetailResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("10.0.1.10", nodeDetail.GetProperty("summary").GetProperty("internalIP").GetString());
+        Assert.Equal(110, nodeDetail.GetProperty("summary").GetProperty("capacity").GetProperty("pods").GetInt32());
+        Assert.Equal(105, nodeDetail.GetProperty("summary").GetProperty("allocatable").GetProperty("pods").GetInt32());
+        Assert.Equal(2, nodeDetail.GetProperty("addresses").GetArrayLength());
+
+        // Pod detail
+        var podDetailResp = await client.GetAsync("/api/v1/namespaces/prod/pods/api-1");
+        Assert.Equal(HttpStatusCode.OK, podDetailResp.StatusCode);
+        var podDetail = await podDetailResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("2026-11-20T00:00:00Z", podDetail.GetProperty("startTime").GetString());
+        var owners = podDetail.GetProperty("ownerReferences");
+        Assert.Equal(1, owners.GetArrayLength());
+        Assert.Equal("ReplicaSet", owners[0].GetProperty("kind").GetString());
+        Assert.Equal("api-rs-2", owners[0].GetProperty("name").GetString());
+        Assert.Equal("rs-uid-2", owners[0].GetProperty("uid").GetString());
+
+        // Service & Ingress detail fields
+        var svcDetail = await (await client.GetAsync("/api/v1/namespaces/prod/services/api-svc")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(svcDetail.TryGetProperty("labels", out _));
+        Assert.True(svcDetail.TryGetProperty("annotations", out _));
+        var svcSummary = svcDetail.GetProperty("summary");
+        Assert.Equal("10.96.0.10", svcSummary.GetProperty("clusterIP").GetString());
+        Assert.True(svcSummary.TryGetProperty("externalIPs", out _));
+        Assert.True(svcSummary.TryGetProperty("loadBalancerIPs", out _));
+        Assert.True(svcSummary.TryGetProperty("selector", out _));
+
+        var ingDetail = await (await client.GetAsync("/api/v1/namespaces/prod/ingresses/api-ing")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(ingDetail.TryGetProperty("labels", out _));
+        Assert.True(ingDetail.TryGetProperty("annotations", out _));
+        var ingSummary = ingDetail.GetProperty("summary");
+        Assert.Equal("nginx", ingSummary.GetProperty("ingressClassName").GetString());
+        Assert.True(ingSummary.TryGetProperty("tls", out _));
+        Assert.True(ingSummary.TryGetProperty("loadBalancerIPs", out _));
+    }
+
+    [Fact]
+    public void MapNodeSummary_Handles_Missing_Addresses_And_Pods_Capacity()
+    {
+        var emptyNode = new k8s.Models.V1Node
+        {
+            Metadata = new k8s.Models.V1ObjectMeta { Name = "bare-node" },
+            Status = new k8s.Models.V1NodeStatus()
+        };
+
+        var mapped = JsonSerializer.SerializeToElement(Vela.Server.Kubernetes.KubernetesMappers.MapNodeSummary(emptyNode));
+        Assert.Equal(JsonValueKind.Null, mapped.GetProperty("internalIP").ValueKind);
+        Assert.Equal(0, mapped.GetProperty("addresses").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, mapped.GetProperty("capacity").GetProperty("pods").ValueKind);
+        Assert.Equal(JsonValueKind.Null, mapped.GetProperty("allocatable").GetProperty("pods").ValueKind);
+    }
+
+    [Fact]
     public async Task SignalR_WatchHub_Pushes_Events_Handles_410_Resync_And_Enforces_Limits()
     {
         var cookies = new CookieContainer();

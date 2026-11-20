@@ -44,10 +44,15 @@ public sealed class FakeM4KubeApiServer : IAsyncDisposable
     public string SecretResourceVersion { get; set; } = "300";
     public bool SecretImmutable { get; set; }
     public string SecretType { get; set; } = "Opaque";
+    public Dictionary<string, string> SecretLabels { get; } = new() { ["app"] = "db" };
+    public Dictionary<string, string> SecretAnnotations { get; } = new() { ["owner"] = "platform" };
     public Dictionary<string, string> SecretDataB64 { get; set; } = new()
     {
         ["API_KEY"] = Convert.ToBase64String(Encoding.UTF8.GetBytes("SYNTHETIC_TOP_SECRET_VALUE_XYZ_987"))
     };
+
+    public bool CertManagerInstalled { get; set; } = true;
+    public string? LastSavedIngressBody { get; set; }
 
     private FakeM4KubeApiServer(WebApplication app, string baseUrl, string kubeconfigPath)
     {
@@ -529,10 +534,161 @@ public sealed class FakeM4KubeApiServer : IAsyncDisposable
                 await context.Response.WriteAsync(JsonSerializer.Serialize(new
                 {
                     kind = "Secret", apiVersion = "v1",
-                    metadata = new { name = "db-secret", @namespace = "prod", resourceVersion = instance.SecretResourceVersion },
+                    metadata = new
+                    {
+                        name = "db-secret",
+                        @namespace = "prod",
+                        resourceVersion = instance.SecretResourceVersion,
+                        labels = instance.SecretLabels,
+                        annotations = instance.SecretAnnotations
+                    },
                     type = instance.SecretType,
                     immutable = instance.SecretImmutable,
                     data = instance.SecretDataB64
+                }));
+                return;
+            }
+
+            // cert-manager.io/v1 & acme.cert-manager.io/v1
+            if (path.StartsWith("/apis/cert-manager.io/v1/", StringComparison.Ordinal) ||
+                path.StartsWith("/apis/acme.cert-manager.io/v1/", StringComparison.Ordinal))
+            {
+                context.Response.ContentType = "application/json";
+                if (!instance.CertManagerInstalled)
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                    {
+                        kind = "Status", apiVersion = "v1", status = "Failure", reason = "NotFound", code = 404
+                    }));
+                    return;
+                }
+
+                if (path == "/apis/cert-manager.io/v1/clusterissuers")
+                {
+                    await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                    {
+                        apiVersion = "cert-manager.io/v1",
+                        kind = "ClusterIssuerList",
+                        items = new[]
+                        {
+                            new
+                            {
+                                metadata = new { name = "letsencrypt-prod" },
+                                status = new
+                                {
+                                    conditions = new[] { new { type = "Ready", status = "True", message = "ACME account registered" } }
+                                }
+                            }
+                        }
+                    }));
+                    return;
+                }
+
+                if (path == "/apis/cert-manager.io/v1/namespaces/prod/issuers")
+                {
+                    await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                    {
+                        apiVersion = "cert-manager.io/v1",
+                        kind = "IssuerList",
+                        items = new[]
+                        {
+                            new
+                            {
+                                metadata = new { name = "prod-issuer", @namespace = "prod" },
+                                status = new
+                                {
+                                    conditions = new[] { new { type = "Ready", status = "True", message = "Ready" } }
+                                }
+                            }
+                        }
+                    }));
+                    return;
+                }
+
+                if (path is "/apis/cert-manager.io/v1/certificates" or "/apis/cert-manager.io/v1/namespaces/prod/certificates")
+                {
+                    if (req.Method == "POST")
+                    {
+                        context.Response.StatusCode = StatusCodes.Status201Created;
+                        await context.Response.WriteAsync(body);
+                        return;
+                    }
+
+                    await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                    {
+                        apiVersion = "cert-manager.io/v1",
+                        kind = "CertificateList",
+                        items = new[]
+                        {
+                            new
+                            {
+                                metadata = new { name = "api-cert", @namespace = "prod", resourceVersion = "10" },
+                                spec = new
+                                {
+                                    secretName = "api-tls",
+                                    dnsNames = new[] { "api.vela.test" },
+                                    issuerRef = new { name = "letsencrypt-prod", kind = "ClusterIssuer" }
+                                },
+                                status = new
+                                {
+                                    notAfter = "2027-02-01T00:00:00Z",
+                                    renewalTime = "2027-01-01T00:00:00Z",
+                                    conditions = new[] { new { type = "Ready", status = "False", message = "Issuing certificate" } }
+                                }
+                            }
+                        }
+                    }));
+                    return;
+                }
+
+                if (path == "/apis/cert-manager.io/v1/namespaces/prod/certificates/new-cert")
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    await context.Response.WriteAsync(JsonSerializer.Serialize(new { kind = "Status", reason = "NotFound", code = 404 }));
+                    return;
+                }
+
+                if (path is "/apis/acme.cert-manager.io/v1/challenges" or "/apis/acme.cert-manager.io/v1/namespaces/prod/challenges")
+                {
+                    await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                    {
+                        apiVersion = "acme.cert-manager.io/v1",
+                        kind = "ChallengeList",
+                        items = new[]
+                        {
+                            new
+                            {
+                                metadata = new { name = "ch-1", @namespace = "prod" },
+                                spec = new { dnsName = "api.vela.test" },
+                                status = new { state = "pending", reason = "Waiting for HTTP-01 challenge propagation" }
+                            }
+                        }
+                    }));
+                    return;
+                }
+            }
+
+            if (path == "/apis/networking.k8s.io/v1/namespaces/prod/ingresses/api-ing")
+            {
+                context.Response.ContentType = "application/json";
+                if (req.Method == "PUT")
+                {
+                    instance.LastSavedIngressBody = body;
+                    await context.Response.WriteAsync(body);
+                    return;
+                }
+
+                await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                {
+                    apiVersion = "networking.k8s.io/v1",
+                    kind = "Ingress",
+                    metadata = new { name = "api-ing", @namespace = "prod", resourceVersion = "61" },
+                    spec = new
+                    {
+                        ingressClassName = "nginx",
+                        rules = new[] { new { host = "api.vela.test" } }
+                    }
                 }));
                 return;
             }

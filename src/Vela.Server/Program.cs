@@ -156,6 +156,7 @@ app.MapKubernetesReadEndpoints();
 app.MapWorkloadMutationEndpoints();
 app.MapConfigMapEndpoints();
 app.MapSecretEndpoints();
+app.MapCertManagerEndpoints();
 app.MapPodLogsEndpoints();
 app.MapPodExecEndpoints();
 app.MapHub<WatchHub>("/hubs/watch");

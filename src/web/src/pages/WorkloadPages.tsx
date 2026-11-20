@@ -325,7 +325,51 @@ export function DeploymentDetailPage() {
                 <span>→</span>
                 <Badge tone={dep.available === dep.desired ? "ok" : "neu"}>3. Available ({dep.available}/{dep.desired})</Badge>
               </div>
-              <div className="mono text-[12px] text-[var(--fg-muted)]">{dep.image}</div>
+              <div className="mono text-[12px] text-[var(--fg-muted)] mb-3 break-all">{dep.image}</div>
+
+              <div className="grid grid-cols-2 gap-2 text-[12px] border-t border-[var(--border)] pt-3 mb-3">
+                <div>
+                  <span className="text-[var(--fg-muted)]">Strategy:</span>{" "}
+                  <span className="mono font-semibold">{dep.strategy || "RollingUpdate"}</span>
+                </div>
+                <div>
+                  <span className="text-[var(--fg-muted)]">{t("common.age")}:</span>{" "}
+                  <span className="mono font-semibold">{dep.age}</span>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-[var(--fg-muted)]">Replicas:</span>{" "}
+                  <span className="mono">
+                    {dep.desired} desired · {dep.ready} ready · {dep.updated} updated · {dep.available} available
+                  </span>
+                </div>
+              </div>
+
+              {dep.selector && Object.keys(dep.selector).length > 0 && (
+                <div className="border-t border-[var(--border)] pt-2.5 mb-3">
+                  <div className="text-[11px] uppercase tracking-wider text-[var(--fg-dim)] font-bold mb-1.5">Selector</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(dep.selector).map(([k, v]) => (
+                      <Badge key={k} tone="neu">
+                        <span className="mono">{k}={v}</span>
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {dep.conditions && dep.conditions.length > 0 && (
+                <div className="border-t border-[var(--border)] pt-2.5">
+                  <div className="text-[11px] uppercase tracking-wider text-[var(--fg-dim)] font-bold mb-1.5">Conditions</div>
+                  <div className="grid gap-1.5">
+                    {dep.conditions.map((c) => (
+                      <div key={c.type} className="flex items-center justify-between text-[12px] p-1.5 rounded bg-[var(--glass-subtle)]">
+                        <span className="mono font-semibold">{c.type}</span>
+                        <StatusBadge status={c.status === "True" ? "Ready" : "Pending"} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
             <div className="card glass">
               <h3 className="font-bold mb-2">Rollout History</h3>
@@ -806,6 +850,12 @@ export function PodDetailPage() {
     enabled: Boolean(name),
     retry: false
   });
+  const podEventsQuery = useQuery({
+    queryKey: ["events", resolvedNs, "pod", name],
+    queryFn: () => velaApi.getEvents({ namespace: resolvedNs, involvedObjectName: name }),
+    enabled: Boolean(name),
+    retry: false
+  });
 
   const initialTab = searchParams.get("tab") || "overview";
   const [tab, setTab] = React.useState(initialTab);
@@ -873,17 +923,69 @@ export function PodDetailPage() {
       <div className="tab-panel-fill">
         {tab === "overview" && (
           <div className="main-scroll grid gap-4 content-start">
-            <div className="card glass">
-              <h3 className="font-bold mb-2">Owner-Reference Tree</h3>
-              <div className="flex items-center gap-2 flex-wrap">
-                {pod.ownerChain.map((o, i) => (
-                  <React.Fragment key={o}>
-                    {i > 0 && <span>→</span>}
-                    <Badge tone={i === pod.ownerChain.length - 1 ? "ok" : "neu"}>{o}</Badge>
-                  </React.Fragment>
-                ))}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="card glass">
+                <h3 className="font-bold mb-2">Owner-Reference Tree</h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {pod.ownerChain.length > 0 ? (
+                    pod.ownerChain.map((o, i) => (
+                      <React.Fragment key={o}>
+                        {i > 0 && <span>→</span>}
+                        <Badge tone={i === pod.ownerChain.length - 1 ? "ok" : "neu"}>{o}</Badge>
+                      </React.Fragment>
+                    ))
+                  ) : (
+                    <Badge tone="neu">Standalone Pod</Badge>
+                  )}
+                </div>
+              </div>
+
+              <div className="card glass">
+                <h3 className="font-bold mb-2">{t("common.metadata")}</h3>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
+                  <div>
+                    <span className="text-[var(--fg-muted)]">Node:</span>{" "}
+                    {pod.node && pod.node !== "-" ? (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/nodes/${encodeURIComponent(pod.node)}`)}
+                        className="mono text-[var(--accent)] hover:underline bg-transparent border-0 p-0 cursor-pointer"
+                      >
+                        {pod.node}
+                      </button>
+                    ) : (
+                      <span className="mono">-</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-[var(--fg-muted)]">Pod IP:</span> <span className="mono">{pod.ip}</span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--fg-muted)]">Host IP:</span> <span className="mono">{pod.hostIP || "-"}</span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--fg-muted)]">QoS Class:</span> <span className="mono">{pod.qosClass || "-"}</span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--fg-muted)]">ServiceAccount:</span>{" "}
+                    <span className="mono">{pod.serviceAccount || "-"}</span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--fg-muted)]">{t("common.age")}:</span> <span className="mono">{pod.age}</span>
+                  </div>
+                </div>
+                {Object.keys(pod.labels || {}).length > 0 && (
+                  <div className="mt-2.5 pt-2 border-t border-[var(--border)] flex flex-wrap gap-1.5">
+                    {Object.entries(pod.labels).map(([k, v]) => (
+                      <Badge key={k} tone="neu">
+                        <span className="mono">{k}={v}</span>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="card glass">
                 <h3 className="font-bold mb-2">Containers</h3>
@@ -906,6 +1008,28 @@ export function PodDetailPage() {
                   Memory: <span className="mono">{pod.memUsed !== null ? `${pod.memUsed}Mi / ${pod.memLim ?? "-"}Mi` : t("common.metricsUnavailable")}</span>
                 </div>
               </div>
+            </div>
+
+            <div className="card glass">
+              <h3 className="font-bold mb-2">Recent Pod Events</h3>
+              {podEventsQuery.isLoading ? (
+                <Skeleton className="h-12 w-full" />
+              ) : (podEventsQuery.data?.items || []).length > 0 ? (
+                <div className="grid gap-1.5">
+                  {(podEventsQuery.data?.items || []).slice(0, 8).map((ev) => (
+                    <div key={ev.id} className="flex items-start justify-between gap-2 p-2 rounded-lg bg-[var(--glass-subtle)] border border-[var(--border)] text-[12px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <StatusBadge status={ev.type} />
+                        <span className="mono font-semibold shrink-0">{ev.reason}</span>
+                        <span className="text-[var(--fg-muted)] truncate">{ev.msg}</span>
+                      </div>
+                      <span className="mono text-[11px] text-[var(--fg-dim)] shrink-0">{ev.exactTime}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[12px] text-[var(--fg-muted)]">{t("noAlerts")}</div>
+              )}
             </div>
           </div>
         )}

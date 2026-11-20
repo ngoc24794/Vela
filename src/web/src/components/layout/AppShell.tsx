@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { ToastStack } from "@/components/ui/Toast";
 import { cn } from "@/lib/cn";
+import { formatRelativeTime } from "@/lib/format";
 
 export function VelaLogo({ size = 28 }: { size?: number }) {
   return (
@@ -89,6 +90,7 @@ export function AppShell() {
     cmdOpen,
     setCmdOpen,
     notifications,
+    syncWarningNotifications,
     markAllNotificationsRead,
     addToast
   } = useAppStore();
@@ -111,6 +113,20 @@ export function AppShell() {
     retry: false
   });
   const overview = overviewQuery.data;
+
+  React.useEffect(() => {
+    if (isMockMode() || !overview?.events) return;
+    const warnings = overview.events.recentWarnings || [];
+    syncWarningNotifications(
+      warnings.map((w) => ({
+        id: w.id,
+        title: `${w.reason}: ${w.obj}`,
+        desc: w.msg,
+        time: formatRelativeTime(w.exactTime, lang),
+        level: "warn" as const
+      }))
+    );
+  }, [overview?.events, lang, syncWarningNotifications]);
 
   const { data: cmRes } = useQuery({ queryKey: ["configmaps", activeNs], queryFn: () => velaApi.getConfigMaps({ namespace: activeNs }), enabled: isMockMode() });
   const { data: secRes } = useQuery({ queryKey: ["secrets", activeNs], queryFn: () => velaApi.getSecrets({ namespace: activeNs }), enabled: isMockMode() });

@@ -13,6 +13,9 @@ public static partial class ConfigValidation
     [GeneratedRegex("^[-._a-zA-Z0-9]+$", RegexOptions.Compiled)]
     private static partial Regex ConfigKeyRegex();
 
+    [GeneratedRegex("^[a-zA-Z0-9]([a-zA-Z0-9._/-]*[a-zA-Z0-9])?$", RegexOptions.Compiled)]
+    private static partial Regex SecretTypeRegex();
+
     public static void ValidateResourceName(string? name, string kind)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 253 || !DnsSubdomainRegex().IsMatch(name))
@@ -30,12 +33,22 @@ public static partial class ConfigValidation
                 $"Key '{key}' must match [-._a-zA-Z0-9]+ and be <= 253 characters.");
         }
     }
+
+    public static void ValidateSecretType(string? type)
+    {
+        if (string.IsNullOrWhiteSpace(type) || type.Length > 253 || !SecretTypeRegex().IsMatch(type))
+        {
+            throw new VelaException(StatusCodes.Status422UnprocessableEntity, "INVALID_SECRET_TYPE",
+                $"Secret type '{type}' must be non-empty, <= 253 characters, and match [a-zA-Z0-9._/-].");
+        }
+    }
 }
 
 public sealed record ConfigMapSummaryDto(
     string Name,
     string Namespace,
     int KeyCount,
+    IReadOnlyList<string> Keys,
     long TotalSizeBytes,
     bool Immutable,
     DateTimeOffset? CreatedAt,
@@ -67,7 +80,9 @@ public sealed record SecretTlsSummary(
     string Subject,
     DateTimeOffset NotBefore,
     DateTimeOffset NotAfter,
-    IReadOnlyList<string> SubjectAlternativeNames);
+    int DaysLeft,
+    IReadOnlyList<string> SubjectAlternativeNames,
+    string? Issuer = null);
 
 public sealed record SecretSummaryDto(
     string Name,
@@ -78,7 +93,8 @@ public sealed record SecretSummaryDto(
     bool Immutable,
     IReadOnlyList<SecretKeyInfo> Keys,
     DateTimeOffset? CreatedAt,
-    string? ResourceVersion);
+    string? ResourceVersion,
+    SecretTlsSummary? TlsSummary = null);
 
 public sealed record SecretDetailDto(
     string Name,
@@ -115,6 +131,72 @@ public sealed record UpsertSecretRequest(
     bool ValuesAreBase64 = false,
     DockerRegistryAuthInput? DockerRegistry = null,
     bool Immutable = false,
-    string? ResourceVersion = null);
+    string? ResourceVersion = null,
+    Dictionary<string, string>? Annotations = null);
 
 public sealed record DeleteSecretRequest(string ConfirmName);
+
+public sealed record TlsInspectRequest(
+    string? TlsCrt = null,
+    string? TlsKey = null,
+    string? CaCrt = null,
+    string? PfxBase64 = null,
+    string? PfxPassword = null);
+
+public sealed record TlsInspectResponse(
+    bool Valid,
+    bool KeyPairMatch,
+    string? KeyAlgorithm,
+    int ChainCount,
+    string? Subject,
+    string? Issuer,
+    DateTimeOffset? NotBefore,
+    DateTimeOffset? NotAfter,
+    int? DaysLeft,
+    IReadOnlyList<string> SubjectAlternativeNames,
+    IReadOnlyList<string> Warnings,
+    string? Error,
+    string? ExtractedTlsCrt = null,
+    string? ExtractedTlsKey = null);
+
+public sealed record RenewTlsSecretRequest(
+    string? TlsCrt = null,
+    string? TlsKey = null,
+    string? CaCrt = null,
+    string? PfxBase64 = null,
+    string? PfxPassword = null,
+    string? ResourceVersion = null);
+
+public sealed record CertManagerIssuerDto(
+    string Name,
+    string? Namespace,
+    string Kind,
+    bool Ready,
+    string? StatusMessage);
+
+public sealed record CertManagerStatusResponse(
+    bool Installed,
+    IReadOnlyList<CertManagerIssuerDto> ClusterIssuers,
+    IReadOnlyList<CertManagerIssuerDto> Issuers);
+
+public sealed record CertManagerCertificateDto(
+    string Name,
+    string Namespace,
+    string SecretName,
+    string IssuerName,
+    string IssuerKind,
+    IReadOnlyList<string> DnsNames,
+    bool Ready,
+    bool Issuing,
+    string? StatusMessage,
+    DateTimeOffset? NotAfter,
+    DateTimeOffset? RenewalTime,
+    string? ChallengeError);
+
+public sealed record UpsertCertManagerCertificateRequest(
+    string Name,
+    string SecretName,
+    string IssuerName,
+    string IssuerKind,
+    IReadOnlyList<string> DnsNames,
+    string? AttachIngressName = null);
