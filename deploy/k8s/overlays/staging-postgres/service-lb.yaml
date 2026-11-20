@@ -1,0 +1,18 @@
+# Staging-only LoadBalancer (MetalLB) so the team can reach Vela over the LAN for testing.
+# HTTP only: requires VELA_COOKIE_SECURE=false (see configmap-patch.yaml). Do not use for production.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vela-lb
+  labels:
+    app.kubernetes.io/name: vela
+    app.kubernetes.io/part-of: vela
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: vela
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

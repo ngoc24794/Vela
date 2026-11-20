@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vela-config
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  VELA_DB_PROVIDER: "postgres"
+  VELA_DEV_AUTO_MIGRATE: "false"
+  VELA_LOG_LEVEL: "Information"
+  # Staging is reached over plain HTTP via the LoadBalancer; browsers drop Secure cookies on HTTP.
+  # Set back to "true" as soon as TLS (Ingress/LB with certificate) is in front of Vela.
+  VELA_COOKIE_SECURE: "false"

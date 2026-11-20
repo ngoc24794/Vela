@@ -1,0 +1,84 @@
+# 1. Impersonation ClusterRole for Vela's ServiceAccount
+# Allows Vela to pass Impersonate-User / Impersonate-Group headers on behalf of signed-in users.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: vela-impersonator
+  labels:
+    app.kubernetes.io/name: vela
+rules:
+  - apiGroups: [""]
+    resources: ["users", "groups"]
+    verbs: ["impersonate"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vela-impersonator-binding
+  labels:
+    app.kubernetes.io/name: vela
+subjects:
+  - kind: ServiceAccount
+    name: vela
+    namespace: vela-system
+roleRef:
+  kind: ClusterRole
+  name: vela-impersonator
+  apiGroup: rbac.authorization.k8s.io
+---
+# 2. Least-privilege ClusterRole for Vela's own non-impersonated API checks (if needed)
+# Vela does NOT read/write cluster workloads as its own ServiceAccount; all user requests are impersonated.
+# Only minimal authorization self-check / API discovery is listed here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: vela-server
+  labels:
+    app.kubernetes.io/name: vela
+rules:
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["selfsubjectaccessreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vela-server-binding
+  labels:
+    app.kubernetes.io/name: vela
+subjects:
+  - kind: ServiceAccount
+    name: vela
+    namespace: vela-system
+roleRef:
+  kind: ClusterRole
+  name: vela-server
+  apiGroup: rbac.authorization.k8s.io
+---
+# 3. Default namespace-discovery ClusterRole bound to all Vela users (group: vela:users)
+# Enables the namespace selector dropdown without granting access to resources inside namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: vela-namespace-reader
+  labels:
+    app.kubernetes.io/name: vela
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vela-namespace-reader-binding
+  labels:
+    app.kubernetes.io/name: vela
+subjects:
+  - kind: Group
+    name: vela:users
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: vela-namespace-reader
+  apiGroup: rbac.authorization.k8s.io

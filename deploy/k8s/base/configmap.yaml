@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vela-config
+  namespace: vela-system
+  labels:
+    app.kubernetes.io/name: vela
+data:
+  ASPNETCORE_URLS: "http://+:8080"
+  ASPNETCORE_ENVIRONMENT: "Production"
+  # Set by overlay (postgres | sqlserver)
+  VELA_DB_PROVIDER: "postgres"
+  # Production safety: app must never run DDL; server also refuses DevAutoMigrate in Production
+  VELA_DEV_AUTO_MIGRATE: "false"
+  VELA_BOOTSTRAP_ADMIN_USER: "admin"
+  VELA_SESSION_TTL_HOURS: "12"
+  VELA_AUDIT_RETENTION_DAYS: "90"
+  VELA_EXEC_IDLE_TIMEOUT_SECONDS: "900"
+  VELA_EXEC_MAX_DURATION_SECONDS: "7200"
+  VELA_COOKIE_SECURE: "true"
+  VELA_LOG_LEVEL: "Information"

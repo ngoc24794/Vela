@@ -1,0 +1,96 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Existing staging namespace owned by the cluster/CI team (not created by this overlay)
+namespace: cicd
+
+resources:
+  - ../../base
+  - service-lb.yaml
+  - rbac-vela-groups.yaml
+
+components:
+  - ../../components/dbmigrator
+
+# Require an explicit image tag (never :latest)
+images:
+  - name: ghcr.io/example/vela
+    newName: 192.168.1.241/vela
+    newTag: 0.3.9-m4-202611201813
+
+patches:
+  # Do NOT create or manage Namespace; cicd already exists
+  - patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: vela-system
+      $patch: delete
+  - path: configmap-patch.yaml
+    target:
+      kind: ConfigMap
+      name: vela-config
+  - path: deployment-patch.yaml
+    target:
+      kind: Deployment
+      name: vela
+  - path: job-patch.yaml
+    target:
+      kind: Job
+      name: vela-dbmigrator
+  - path: ingress-patch.yaml
+    target:
+      kind: Ingress
+      name: vela
+  # Unique cluster-scoped names (vela-cicd-*) to avoid clashing with other tenants
+  - target:
+      kind: ClusterRole
+      name: vela-impersonator
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: vela-cicd-impersonator
+  - target:
+      kind: ClusterRoleBinding
+      name: vela-impersonator-binding
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: vela-cicd-impersonator-binding
+      - op: replace
+        path: /roleRef/name
+        value: vela-cicd-impersonator
+  - target:
+      kind: ClusterRole
+      name: vela-server
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: vela-cicd-server
+  - target:
+      kind: ClusterRoleBinding
+      name: vela-server-binding
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: vela-cicd-server-binding
+      - op: replace
+        path: /roleRef/name
+        value: vela-cicd-server
+  - target:
+      kind: ClusterRole
+      name: vela-namespace-reader
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: vela-cicd-namespace-reader
+  - target:
+      kind: ClusterRoleBinding
+      name: vela-namespace-reader-binding
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: vela-cicd-namespace-reader-binding
+      - op: replace
+        path: /roleRef/name
+        value: vela-cicd-namespace-reader

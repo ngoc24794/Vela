@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vela-config
+  namespace: vela-system
+data:
+  VELA_DB_PROVIDER: "sqlserver"

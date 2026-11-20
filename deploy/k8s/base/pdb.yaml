@@ -1,0 +1,13 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: vela
+  namespace: vela-system
+  labels:
+    app.kubernetes.io/name: vela
+spec:
+  # Note: For production HA, scale Deployment replicas >= 2 with Ingress sticky sessions.
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vela

@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vela
+spec:
+  replicas: 1
+  template:
+    spec:
+      imagePullSecrets:
+        - name: registry-secret
+      containers:
+        - name: vela
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

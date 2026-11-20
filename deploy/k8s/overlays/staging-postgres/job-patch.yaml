@@ -1,0 +1,9 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vela-dbmigrator
+spec:
+  template:
+    spec:
+      imagePullSecrets:
+        - name: registry-secret

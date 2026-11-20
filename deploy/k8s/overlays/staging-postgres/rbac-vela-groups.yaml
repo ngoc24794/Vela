@@ -1,0 +1,54 @@
+# Staging RBAC for Vela user groups (Kubernetes groups that Vela puts in Impersonate-Group).
+# Vela users get the k8s groups assigned in the Vela user-management UI; nothing is granted to a user unless
+# an admin adds the user to one of these groups in Vela.
+#   vela:viewers   -> built-in "view" (read most namespaced objects, no Secrets) + cluster reader (nodes)
+#   vela:operators -> built-in "edit"  (create/update/delete workloads, ConfigMaps, Secrets, exec, logs) + cluster reader
+#   vela:admins    -> built-in "admin" (edit + RBAC inside namespaces) + cluster reader
+# No group is bound to cluster-admin. Names are prefixed vela-cicd- to avoid clashes with other tenants.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: vela-cicd-cluster-reader
+  labels: {app.kubernetes.io/name: vela, app.kubernetes.io/part-of: vela}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vela-cicd-viewers-view
+  labels: {app.kubernetes.io/name: vela, app.kubernetes.io/part-of: vela}
+subjects: [{kind: Group, name: "vela:viewers", apiGroup: rbac.authorization.k8s.io}]
+roleRef: {kind: ClusterRole, name: view, apiGroup: rbac.authorization.k8s.io}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vela-cicd-operators-edit
+  labels: {app.kubernetes.io/name: vela, app.kubernetes.io/part-of: vela}
+subjects: [{kind: Group, name: "vela:operators", apiGroup: rbac.authorization.k8s.io}]
+roleRef: {kind: ClusterRole, name: edit, apiGroup: rbac.authorization.k8s.io}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vela-cicd-admins-admin
+  labels: {app.kubernetes.io/name: vela, app.kubernetes.io/part-of: vela}
+subjects: [{kind: Group, name: "vela:admins", apiGroup: rbac.authorization.k8s.io}]
+roleRef: {kind: ClusterRole, name: admin, apiGroup: rbac.authorization.k8s.io}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vela-cicd-viewers-cluster-reader
+  labels: {app.kubernetes.io/name: vela, app.kubernetes.io/part-of: vela}
+subjects:
+  - {kind: Group, name: "vela:viewers", apiGroup: rbac.authorization.k8s.io}
+  - {kind: Group, name: "vela:operators", apiGroup: rbac.authorization.k8s.io}
+  - {kind: Group, name: "vela:admins", apiGroup: rbac.authorization.k8s.io}
+roleRef: {kind: ClusterRole, name: vela-cicd-cluster-reader, apiGroup: rbac.authorization.k8s.io}
