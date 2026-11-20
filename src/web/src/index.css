@@ -1,0 +1,147 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk-600.woff2") format("woff2");
+  font-weight: 600; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk-700.woff2") format("woff2");
+  font-weight: 700; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-400.woff2") format("woff2");
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-600.woff2") format("woff2");
+  font-weight: 600; font-style: normal; font-display: swap;
+}
+
+@layer base {
+  * { box-sizing: border-box; }
+  html, body, #root { height: 100dvh; max-height: 100dvh; overflow: hidden; margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 13.5px;
+    line-height: 1.48;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, .display { font-family: var(--display); letter-spacing: -0.02em; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+}
+
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+.aurora-bg {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(ellipse 65% 50% at 15% 10%, var(--bg-mesh-1), transparent 70%),
+    radial-gradient(ellipse 55% 50% at 85% 15%, var(--bg-mesh-2), transparent 70%),
+    radial-gradient(ellipse 60% 45% at 50% 95%, var(--bg-mesh-3), transparent 70%);
+}
+
+/* Viewport-locked shell */
+.shell { display: grid; grid-template-columns: 238px 1fr; grid-template-rows: 58px 1fr; height: 100dvh; max-height: 100dvh; overflow: hidden; }
+.topbar {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 18px; background: var(--glass); backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--border); position: relative; z-index: 30; gap: 12px;
+}
+.sidebar {
+  background: var(--glass); backdrop-filter: blur(18px);
+  border-right: 1px solid var(--border); padding: 14px 10px;
+  display: flex; flex-direction: column; gap: 14px; overflow-y: auto; min-height: 0;
+}
+.main {
+  padding: 18px 22px; overflow: hidden; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; height: 100%;
+}
+.main-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.page-shell-col { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+.card.glass {
+  background: var(--glass); backdrop-filter: blur(16px);
+  border: 1px solid var(--border); border-radius: var(--r);
+  padding: 16px; box-shadow: inset 0 1px 0 var(--specular), var(--shadow);
+}
+
+/* Unified Checkbox & Radio */
+.v-check, .v-radio {
+  appearance: none; -webkit-appearance: none; flex-shrink: 0;
+  width: 16px; height: 16px; margin: 0; cursor: pointer;
+  background: var(--inp-bg); border: 1.5px solid var(--inp-bd);
+  display: inline-grid; place-content: center; transition: background .12s, border-color .12s;
+}
+.v-check { border-radius: 4px; }
+.v-radio { border-radius: 50%; }
+.v-check:hover:not(:disabled), .v-radio:hover:not(:disabled) { border-color: var(--accent); }
+.v-check:checked { background: var(--btn-pri-bg); border-color: var(--btn-pri-bd); }
+.v-check:checked::after {
+  content: ""; width: 8px; height: 5px;
+  border-left: 2px solid var(--btn-pri-fg); border-bottom: 2px solid var(--btn-pri-fg);
+  transform: rotate(-45deg) translate(0.5px, -0.5px);
+}
+.v-check:indeterminate { background: var(--btn-pri-bg); border-color: var(--btn-pri-bd); }
+.v-check:indeterminate::after { content: ""; width: 8px; height: 2px; background: var(--btn-pri-fg); border-radius: 1px; }
+.v-radio:checked { border-color: var(--btn-pri-bg); border-width: 5px; background: var(--btn-pri-fg); }
+
+/* Split-header Data Table */
+.v-table-card { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0 !important; overflow: hidden; }
+.v-table-head-wrap { flex-shrink: 0; overflow: hidden; border-bottom: 1px solid var(--border-strong); background: var(--glass-subtle); }
+.v-table-body-wrap { flex: 1; min-height: 0; overflow: auto; }
+.v-table-card table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.v-table-card th, .v-table-card td { padding: 9px 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v-table-card th { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--fg-muted); user-select: none; }
+.v-table-card td { border-bottom: 1px solid var(--border); font-size: 13px; }
+.v-table-card tbody tr:hover td { background: var(--glass-hover); }
+.v-table-card.density-compact th, .v-table-card.density-compact td { padding: 5px 10px; font-size: 12px; }
+
+@keyframes velaRowFlash {
+  0% { background-color: var(--accent-soft); }
+  100% { background-color: transparent; }
+}
+.v-table-card tbody tr.row-flash td {
+  animation: velaRowFlash 1.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .v-table-card tbody tr.row-flash td {
+    animation: none;
+  }
+}
+
+/* Opaque Overlay Surfaces */
+.v-combo-menu, .v-date-popover, .audit-drawer, .notif-panel, .modal-surface, .v-ctx-menu {
+  background: var(--overlay-bg);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: none;
+}
+
+/* Tab panel fill */
+.tab-panel-fill { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fill-card { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* Themed Scrollbars */
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) var(--scroll-track); }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: var(--scroll-track); border-radius: 99px; }
+*::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 99px; border: 2px solid var(--scroll-track); }
+*::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
+
+/* Badges & Chips */
+.badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px; font-size: 11.5px; font-weight: 600; border: 1px solid transparent; }
+.b-ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-bd); }
+.b-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-bd); }
+.b-err { background: var(--err-soft); color: var(--err); border-color: var(--err-bd); }
+.b-neu { background: var(--neu-soft); color: var(--neu); border-color: var(--neu-bd); }
+
+@media (max-width: 1100px) {
+  .shell { grid-template-columns: 204px 1fr; }
+}

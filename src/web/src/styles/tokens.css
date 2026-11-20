@@ -1,0 +1,185 @@
+/* Vela — Aurora Command Deck Design Tokens (Dark & Daylight Observatory) */
+:root {
+  --bg: #050811;
+  --bg-mesh-1: rgba(34, 211, 238, 0.14);
+  --bg-mesh-2: rgba(129, 140, 248, 0.14);
+  --bg-mesh-3: rgba(16, 185, 129, 0.08);
+  --glass: rgba(11, 17, 32, 0.74);
+  --glass-strong: #0c1324;
+  --glass-subtle: rgba(20, 30, 54, 0.56);
+  --glass-hover: rgba(30, 44, 78, 0.68);
+  --overlay-bg: #0c1324;
+  --overlay-elevated: #111b33;
+  --overlay-hover: #182544;
+
+  --fg: #f1f5f9;
+  --fg-muted: #94a3b8;
+  --fg-dim: #64748b;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.30);
+  --specular: rgba(255, 255, 255, 0.08);
+
+  --accent: #22d3ee;
+  --accent-2: #818cf8;
+  --accent-fg: #03151d;
+  --accent-soft: rgba(34, 211, 238, 0.14);
+  --accent-grad: linear-gradient(135deg, #22d3ee 0%, #818cf8 100%);
+  --glow: 0 0 24px rgba(34, 211, 238, 0.25);
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --ok-bd: rgba(52, 211, 153, 0.36);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --warn-bd: rgba(251, 191, 36, 0.38);
+  --err: #fb7185;
+  --err-soft: rgba(251, 113, 133, 0.15);
+  --err-bd: rgba(251, 113, 133, 0.40);
+  --neu: #94a3b8;
+  --neu-soft: rgba(148, 163, 184, 0.12);
+  --neu-bd: rgba(148, 163, 184, 0.28);
+
+  --term-bg: #04070e;
+  --term-fg: #a7f3d0;
+  --ring: #22d3ee;
+  --shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --sans: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
+  --r: 12px;
+  --r-sm: 8px;
+
+  /* Primitives tokens */
+  --btn-pri-bg: #22d3ee;
+  --btn-pri-fg: #04151d;
+  --btn-pri-bd: #22d3ee;
+  --btn-pri-bg-hover: #67e8f9;
+  --btn-pri-fg-hover: #04151d;
+  --btn-pri-bg-active: #06b6d4;
+
+  --btn-sec-bg: #131d35;
+  --btn-sec-fg: #e2e8f0;
+  --btn-sec-bd: #475569;
+  --btn-sec-bg-hover: #1e2e52;
+  --btn-sec-fg-hover: #ffffff;
+  --btn-sec-bd-hover: #22d3ee;
+  --btn-sec-bg-active: #273b66;
+
+  --btn-ghost-bg: transparent;
+  --btn-ghost-fg: #cbd5e1;
+  --btn-ghost-bg-hover: #1b2844;
+  --btn-ghost-fg-hover: #ffffff;
+  --btn-ghost-bg-active: #243558;
+
+  --btn-danger-bg: #3b101d;
+  --btn-danger-fg: #fda4af;
+  --btn-danger-bd: #fb7185;
+  --btn-danger-bg-hover: #e11d48;
+  --btn-danger-fg-hover: #ffffff;
+  --btn-danger-bg-active: #be123c;
+
+  --btn-dis-bg: #111827;
+  --btn-dis-fg: #94a3b8;
+  --btn-dis-bd: #475569;
+
+  --inp-bg: #0e1629;
+  --inp-fg: #f1f5f9;
+  --inp-bd: #64748b;
+  --inp-bd-hover: #94a3b8;
+  --inp-bd-focus: #22d3ee;
+  --inp-ph: #94a3b8;
+
+  --scroll-track: #0b1120;
+  --scroll-thumb: #64748b;
+  --scroll-thumb-hover: #22d3ee;
+}
+
+[data-theme="light"] {
+  --bg: #edf3fa;
+  --bg-mesh-1: rgba(14, 165, 233, 0.14);
+  --bg-mesh-2: rgba(99, 102, 241, 0.11);
+  --bg-mesh-3: rgba(16, 185, 129, 0.09);
+  --glass: rgba(255, 255, 255, 0.82);
+  --glass-strong: #ffffff;
+  --glass-subtle: rgba(241, 245, 252, 0.86);
+  --glass-hover: rgba(226, 235, 248, 0.92);
+  --overlay-bg: #ffffff;
+  --overlay-elevated: #f8fafc;
+  --overlay-hover: #eef2f7;
+
+  --fg: #0f172a;
+  --fg-muted: #475569;
+  --fg-dim: #64748b;
+  --border: rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(15, 23, 42, 0.20);
+  --specular: rgba(255, 255, 255, 0.85);
+
+  --accent: #0369a1;
+  --accent-2: #4f46e5;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(2, 132, 199, 0.11);
+  --accent-grad: linear-gradient(135deg, #0284c7 0%, #4f46e5 100%);
+  --glow: 0 6px 20px rgba(2, 132, 199, 0.18);
+
+  --ok: #047857;
+  --ok-soft: #dcfce7;
+  --ok-bd: #86efac;
+  --warn: #b45309;
+  --warn-soft: #fef3c7;
+  --warn-bd: #fcd34d;
+  --err: #be123c;
+  --err-soft: #ffe4e6;
+  --err-bd: #fda4af;
+  --neu: #475569;
+  --neu-soft: #e2e8f0;
+  --neu-bd: #cbd5e1;
+
+  --term-bg: #0b1120;
+  --term-fg: #a7f3d0;
+  --ring: #0284c7;
+  --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+
+  --btn-pri-bg: #0369a1;
+  --btn-pri-fg: #ffffff;
+  --btn-pri-bd: #0369a1;
+  --btn-pri-bg-hover: #075985;
+  --btn-pri-fg-hover: #ffffff;
+  --btn-pri-bg-active: #0c4a6e;
+
+  --btn-sec-bg: #f1f5f9;
+  --btn-sec-fg: #0f172a;
+  --btn-sec-bd: #64748b;
+  --btn-sec-bg-hover: #e2e8f0;
+  --btn-sec-fg-hover: #020617;
+  --btn-sec-bd-hover: #0369a1;
+  --btn-sec-bg-active: #cbd5e1;
+
+  --btn-ghost-bg: transparent;
+  --btn-ghost-fg: #1e293b;
+  --btn-ghost-bg-hover: #e2e8f0;
+  --btn-ghost-fg-hover: #0f172a;
+  --btn-ghost-bg-active: #cbd5e1;
+
+  --btn-danger-bg: #ffe4e6;
+  --btn-danger-fg: #9f1239;
+  --btn-danger-bd: #be123c;
+  --btn-danger-bg-hover: #be123c;
+  --btn-danger-fg-hover: #ffffff;
+  --btn-danger-bg-active: #9f1239;
+
+  --btn-dis-bg: #e2e8f0;
+  --btn-dis-fg: #475569;
+  --btn-dis-bd: #64748b;
+
+  --inp-bg: #ffffff;
+  --inp-fg: #0f172a;
+  --inp-bd: #475569;
+  --inp-bd-hover: #1e293b;
+  --inp-bd-focus: #0369a1;
+  --inp-ph: #475569;
+
+  --scroll-track: #e2e8f0;
+  --scroll-thumb: #475569;
+  --scroll-thumb-hover: #0369a1;
+}
