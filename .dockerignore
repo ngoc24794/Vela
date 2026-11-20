@@ -1,0 +1,15 @@
+.git
+.gitignore
+docs/
+deploy/
+README.md
+**/bin/
+**/obj/
+**/node_modules/
+src/web/dist/
+tests/
+.env
+.env.*
+*.user
+*.suo
+*.log

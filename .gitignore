@@ -1,0 +1,32 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+*.DotSettings.user
+TestResults/
+publish/
+
+# Frontend / Node (handled by src/web, kept here for repo-wide safety)
+node_modules/
+dist/
+
+# Local secrets & env
+.env
+.env.local
+*.pfx
+*.key
+appsettings.Development.local.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/
+.idea/
+
+# Test & build artifacts
+test-results/
+playwright-report/
+*.tsbuildinfo
+coverage/
