@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vela — Architecture at a Glance</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-alt: #f1f5f9;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+      --accent-soft: #dbeafe;
+      --teal: #0d9488;
+      --teal-soft: #ccfbf1;
+      --amber: #d97706;
+      --amber-soft: #fef3c7;
+      --purple: #7c3aed;
+      --purple-soft: #ede9fe;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+    html[data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-alt: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #273549;
+      --accent: #60a5fa;
+      --accent-soft: #1e3a5f;
+      --teal: #2dd4bf;
+      --teal-soft: #134e4a;
+      --amber: #fbbf24;
+      --amber-soft: #451a03;
+      --purple: #a78bfa;
+      --purple-soft: #2e1065;
+      --shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      padding: 24px 16px 48px;
+    }
+    .container { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      padding-bottom: 12px; border-bottom: 1px solid var(--border);
+    }
+    .title-group h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+    .title-group p { font-size: 0.88rem; color: var(--muted); }
+    .theme-btn {
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    }
+    .theme-btn:hover { border-color: var(--accent); }
+    .hero-summary {
+      background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent);
+      border-radius: 10px; padding: 14px 18px; box-shadow: var(--shadow);
+    }
+    .hero-summary h2 { font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); margin-bottom: 8px; }
+    .hero-summary ul { padding-left: 18px; display: grid; gap: 6px; font-size: 0.92rem; }
+    section {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px 18px; box-shadow: var(--shadow);
+    }
+    .sec-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; gap: 8px; }
+    .sec-head h2 { font-size: 1.05rem; font-weight: 700; }
+    .sec-tag {
+      font-size: 0.75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+      background: var(--surface-alt); color: var(--muted); border: 1px solid var(--border);
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    .grid-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
+    .card {
+      background: var(--surface-alt); border: 1px solid var(--border); border-radius: 9px; padding: 11px 13px;
+    }
+    .card h3 { font-size: 0.9rem; font-weight: 700; margin-bottom: 4px; }
+    .card p { font-size: 0.82rem; color: var(--muted); }
+    .badge {
+      display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 2px 7px; border-radius: 6px; margin-top: 6px;
+    }
+    .b-blue { background: var(--accent-soft); color: var(--accent); }
+    .b-teal { background: var(--teal-soft); color: var(--teal); }
+    .b-amber { background: var(--amber-soft); color: var(--amber); }
+    .b-purple { background: var(--purple-soft); color: var(--purple); }
+    .svg-wrap { width: 100%; overflow-x: auto; }
+    svg { width: 100%; height: auto; display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    tr:last-child td { border-bottom: none; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem; background: var(--surface-alt); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border);
+    }
+    .pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .step {
+      flex: 1 1 180px; background: var(--surface-alt); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 12px;
+    }
+    .step strong { display: block; font-size: 0.85rem; }
+    .step span { font-size: 0.78rem; color: var(--muted); }
+    .arrow { font-weight: 700; color: var(--accent); font-size: 1.1rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+    .chip {
+      font-size: 0.77rem; padding: 4px 9px; border-radius: 999px;
+      background: var(--surface-alt); border: 1px solid var(--border); color: var(--text);
+    }
+    .doc-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+    .doc-link {
+      display: block; text-decoration: none; color: var(--text); background: var(--surface-alt);
+      border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; font-size: 0.82rem; font-weight: 600;
+    }
+    .doc-link:hover { border-color: var(--accent); color: var(--accent); }
+    .doc-link small { display: block; font-weight: 400; color: var(--muted); font-size: 0.75rem; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title-group">
+        <h1>Vela — Architecture at a Glance</h1>
+        <p>Single-cluster Kubernetes admin web app · ASP.NET Core (.NET 9) + React 19 SPA monolith</p>
+      </div>
+      <button class="theme-btn" id="themeToggle" type="button">Toggle Light / Dark</button>
+    </header>
+
+    <div class="hero-summary">
+      <h2>What You Need to Know</h2>
+      <ul>
+        <li><strong>Stateless Monolith:</strong> One container image serves both the .NET 9 backend and embedded React SPA (no PVC, <code>RollingUpdate</code>), backed by an external <strong>PostgreSQL</strong> or <strong>SQL Server</strong> DB.</li>
+        <li><strong>Zero-Bypass Kubernetes RBAC:</strong> Local users (Argon2id + <code>HttpOnly</code> cookie); every cluster call uses <code>Impersonate-User: vela:&lt;user&gt;</code> &amp; <code>Impersonate-Group</code> (including masked-by-default <code>Secret</code>s &amp; <code>ConfigMap</code>s).</li>
+        <li><strong>Realtime &amp; Audited:</strong> Per-user SignalR watches, raw WebSockets for Pod <code>logs</code> &amp; <code>exec</code>, and an append-only DB audit log (including <code>secret_reveal</code> events, never values).</li>
+      </ul>
+    </div>
+
+    <!-- Section 1: Context & Container Architecture (Docs 10 & 11) -->
+    <section>
+      <div class="sec-head">
+        <h2>1. System Context &amp; Monolith Container</h2>
+        <span class="sec-tag">Docs 10 &amp; 11</span>
+      </div>
+      <div class="svg-wrap">
+        <svg viewBox="0 0 960 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Vela container architecture">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" />
+            </marker>
+          </defs>
+          <!-- Browser -->
+          <rect x="10" y="35" width="195" height="160" rx="10" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="1.5"/>
+          <text x="107" y="60" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">Browser SPA</text>
+          <text x="107" y="80" text-anchor="middle" fill="var(--muted)" font-size="11">React 19 · Tailwind · shadcn</text>
+          <text x="107" y="102" text-anchor="middle" fill="var(--muted)" font-size="11">CodeMirror 6 (YAML)</text>
+          <text x="107" y="122" text-anchor="middle" fill="var(--muted)" font-size="11">xterm.js (PTY Exec)</text>
+          <text x="107" y="148" text-anchor="middle" fill="var(--accent)" font-size="10.5" font-weight="600">Cookie + X-CSRF-TOKEN</text>
+          <text x="107" y="166" text-anchor="middle" fill="var(--teal)" font-size="10.5" font-weight="600">SignalR + Raw WS</text>
+
+          <!-- Arrows Browser -> Pod -->
+          <line x1="205" y1="80" x2="265" y2="80" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr)" style="color:var(--accent)"/>
+          <text x="235" y="72" text-anchor="middle" fill="var(--muted)" font-size="10">HTTPS</text>
+          <line x1="205" y1="150" x2="265" y2="150" stroke="var(--teal)" stroke-width="1.6" marker-end="url(#arr)" style="color:var(--teal)"/>
+          <text x="235" y="142" text-anchor="middle" fill="var(--muted)" font-size="10">WSS</text>
+
+          <!-- Vela Pod -->
+          <rect x="270" y="14" width="420" height="202" rx="12" fill="var(--surface-alt)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="480" y="36" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">Vela Pod (.NET 9 Monolith · :8080)</text>
+
+          <rect x="288" y="50" width="182" height="44" rx="7" fill="var(--surface)" stroke="var(--border)"/>
+          <text x="379" y="69" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">Static SPA + REST /api/v1</text>
+          <text x="379" y="85" text-anchor="middle" fill="var(--muted)" font-size="10">Auth · CSRF · SSA YAML · ProblemDetails</text>
+
+          <rect x="288" y="106" width="182" height="44" rx="7" fill="var(--surface)" stroke="var(--border)"/>
+          <text x="379" y="125" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">SignalR &amp; Raw WebSockets</text>
+          <text x="379" y="141" text-anchor="middle" fill="var(--muted)" font-size="10">Per-user Watch · Logs · 1-byte PTY Exec</text>
+
+          <rect x="490" y="50" width="182" height="44" rx="7" fill="var(--surface)" stroke="var(--accent)"/>
+          <text x="581" y="69" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">K8s Impersonation Factory</text>
+          <text x="581" y="85" text-anchor="middle" fill="var(--muted)" font-size="10">SA Token + Impersonate-User/Group</text>
+
+          <rect x="490" y="106" width="182" height="44" rx="7" fill="var(--surface)" stroke="var(--purple)"/>
+          <text x="581" y="125" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">EF Core + Audit Service</text>
+          <text x="581" y="141" text-anchor="middle" fill="var(--muted)" font-size="10">Users · Sessions · Append-only Audit</text>
+
+          <text x="480" y="196" text-anchor="middle" fill="var(--muted)" font-size="10.5">No cluster-wide informer cache · Watch streams bound to user ConnectionAborted</text>
+
+          <!-- Arrows Pod -> External -->
+          <line x1="690" y1="72" x2="752" y2="72" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr)" style="color:var(--accent)"/>
+          <line x1="690" y1="128" x2="752" y2="155" stroke="var(--purple)" stroke-width="1.6" marker-end="url(#arr)" style="color:var(--purple)"/>
+
+          <!-- kube-apiserver -->
+          <rect x="758" y="30" width="190" height="82" rx="10" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="1.5"/>
+          <text x="853" y="57" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">kube-apiserver</text>
+          <text x="853" y="75" text-anchor="middle" fill="var(--muted)" font-size="10.5">In-cluster API + Native RBAC</text>
+          <text x="853" y="93" text-anchor="middle" fill="var(--accent)" font-size="10">Evaluates impersonated identity</text>
+
+          <!-- External SQL DB -->
+          <rect x="758" y="128" width="190" height="76" rx="10" fill="var(--surface-alt)" stroke="var(--purple)" stroke-width="1.5"/>
+          <text x="853" y="154" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">External SQL DB</text>
+          <text x="853" y="172" text-anchor="middle" fill="var(--muted)" font-size="10.5">PostgreSQL or SQL Server</text>
+          <text x="853" y="189" text-anchor="middle" fill="var(--purple)" font-size="10">Users · Sessions · Keys · Audit</text>
+        </svg>
+      </div>
+    </section>
+
+    <!-- Section 2: Auth, Security & Impersonation (Doc 12) -->
+    <section>
+      <div class="sec-head">
+        <h2>2. Auth, Impersonation &amp; Security Controls</h2>
+        <span class="sec-tag">Doc 12</span>
+      </div>
+      <div class="pipeline" style="margin-bottom:12px;">
+        <div class="step">
+          <strong>1. Local Login</strong>
+          <span>Argon2id hash · rate-limited · <code>mustChangePassword</code> blocks app until rotated</span>
+        </div>
+        <span class="arrow">→</span>
+        <div class="step">
+          <strong>2. Session &amp; CSRF</strong>
+          <span>Opaque <code>HttpOnly</code> cookie (SHA-256 in DB) + <code>X-CSRF-TOKEN</code> + WS <code>Origin</code> check</span>
+        </div>
+        <span class="arrow">→</span>
+        <div class="step">
+          <strong>3. Impersonation</strong>
+          <span><code>Impersonate-User: vela:&lt;user&gt;</code> + <code>Impersonate-Group: vela:users, ...</code></span>
+        </div>
+        <span class="arrow">→</span>
+        <div class="step">
+          <strong>4. Exec Hardening</strong>
+          <span>K8s RBAC check · <code>exec_start/end</code> audit · 15m idle / 2h max · max 5 per user</span>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3>ClusterRole: <code>vela-impersonator</code></h3>
+          <p>Bound to Vela's <code>ServiceAccount</code>. Grants <strong>only</strong> <code>impersonate</code> on <code>users</code> and <code>groups</code>—zero direct resource access.</p>
+          <span class="badge b-blue">Least Privilege SA</span>
+        </div>
+        <div class="card">
+          <h3>ClusterRole: <code>vela-namespace-reader</code></h3>
+          <p>Bound to <code>vela:users</code>. Grants <code>get/list/watch</code> on <code>namespaces</code> by default; UI falls back to manual entry if denied.</p>
+          <span class="badge b-teal">Default Namespace Discovery</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Data Model & Audit (Doc 13) -->
+    <section>
+      <div class="sec-head">
+        <h2>3. External SQL Data Model &amp; Audit Log</h2>
+        <span class="sec-tag">Doc 13 · Postgres / SQL Server</span>
+      </div>
+      <div class="grid-5">
+        <div class="card">
+          <h3><code>users</code></h3>
+          <p>Local accounts, Argon2id hash, <code>vela_role</code> (<code>vela-admin</code> | <code>vela-user</code>), lockout &amp; <code>must_change_password</code>.</p>
+        </div>
+        <div class="card">
+          <h3><code>groups</code> &amp; <code>user_groups</code></h3>
+          <p>Maps Vela groups to K8s <code>Impersonate-Group</code> names (<code>system:*</code> blocked).</p>
+        </div>
+        <div class="card">
+          <h3><code>sessions</code> &amp; keys</h3>
+          <p>SHA-256 <code>token_hash</code>, CSRF token, expiry, revocation &amp; shared DataProtection keys.</p>
+        </div>
+        <div class="card">
+          <h3><code>user_preferences</code></h3>
+          <p>Persists light/dark theme, <code>en</code>/<code>vi</code> language, and default namespace.</p>
+        </div>
+        <div class="card">
+          <h3><code>audit_logs</code></h3>
+          <p>Append-only mutations, <code>secret_reveal</code>, exec &amp; auth; compact summary (90d retention).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: API & Streaming Surface (Doc 14) -->
+    <section>
+      <div class="sec-head">
+        <h2>4. HTTP &amp; WebSocket API Surface</h2>
+        <span class="sec-tag">Doc 14</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Channel</th><th>Endpoints</th><th>Key Mechanics &amp; Guards</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Auth &amp; Admin REST</strong></td>
+            <td><code>/api/v1/auth/*</code> · <code>/api/v1/admin/*</code></td>
+            <td><code>vela-admin</code> only for user/group CRUD; <code>403 PASSWORD_CHANGE_REQUIRED</code> until temp password rotated.</td>
+          </tr>
+          <tr>
+            <td><strong>K8s Read &amp; Mutate</strong></td>
+            <td><code>/api/v1/namespaces/{ns}/*</code> · <code>/api/v1/overview</code></td>
+            <td>All 9 MVP kinds (incl. <code>ConfigMap</code> &amp; typed <code>Secret</code>s) + <code>scale</code>, <code>restart</code>, <code>rollback</code>, <code>yaml</code> (SSA), <code>delete</code>. <code>409</code> = reload+merge.</td>
+          </tr>
+          <tr>
+            <td><strong>Secret Reveal</strong></td>
+            <td><code>POST .../secrets/{name}/reveal</code></td>
+            <td>Masked by default; reveal checks <code>get secrets</code> RBAC, logs <code>secret_reveal</code> audit (no values), sets <code>no-store</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Audit Log</strong></td>
+            <td><code>/api/v1/audit</code> · <code>/api/v1/audit/export</code></td>
+            <td><code>vela-admin</code> queries/exports all; <code>vela-user</code> scoped strictly to own <code>actor_user_id</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Realtime Watch</strong></td>
+            <td><code>/hubs/watch</code> (SignalR)</td>
+            <td>Per-user impersonated watches (max 10/conn); sticky sessions if <code>replicas &gt; 1</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Logs &amp; PTY Exec</strong></td>
+            <td><code>/ws/v1/.../logs</code> · <code>/ws/v1/.../exec</code></td>
+            <td>Raw WebSockets: bounded log tailing; 1-byte channel prefix (<code>0x00</code>–<code>0x03</code>) for <code>xterm.js</code> I/O &amp; resize.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 5: Deployment & Operations (Doc 15) -->
+    <section>
+      <div class="sec-head">
+        <h2>5. Stateless Packaging, Deployment &amp; Probes</h2>
+        <span class="sec-tag">Doc 15</span>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <h3>3-Stage Dockerfile</h3>
+          <p><code>node:22-alpine</code> (Vite + bundled Inter &amp; JetBrains Mono WOFF2) → <code>dotnet/sdk:9.0</code> → non-root <code>aspnet:9.0</code> on <code>:8080</code>.</p>
+          <span class="badge b-blue">Air-Gapped Ready</span>
+        </div>
+        <div class="card">
+          <h3>Stateless Manifests</h3>
+          <p><code>vela-system</code> NS, <code>Deployment</code> (<code>RollingUpdate</code>, no PVC), <code>VELA_DB_PROVIDER</code> + Secret conn string, <code>ClusterIP</code> + Ingress.</p>
+          <span class="badge b-amber">DB Owner Manages Backups</span>
+        </div>
+        <div class="card">
+          <h3>Probes &amp; Migrations</h3>
+          <p><code>/healthz</code> (liveness/startup) &amp; <code>/readyz</code> (external DB <code>SELECT 1</code> + SA token). Per-provider EF Core migrations on startup.</p>
+          <span class="badge b-teal">Zero-Downtime Rollout</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: Decisions Already Made & Links (Doc 16) -->
+    <section>
+      <div class="sec-head">
+        <h2>6. Decisions Already Made &amp; Source Docs</h2>
+        <span class="sec-tag">Doc 16 (ADRs)</span>
+      </div>
+      <div class="chips">
+        <span class="chip"><strong>ADR-001:</strong> .NET 9 + React Monolith</span>
+        <span class="chip"><strong>ADR-002:</strong> In-Cluster Single Cluster</span>
+        <span class="chip"><strong>ADR-003/Q8:</strong> Local Users + <code>vela:&lt;user&gt;</code> Impersonation</span>
+        <span class="chip"><strong>ADR-004:</strong> Opaque <code>HttpOnly</code> Cookie</span>
+        <span class="chip"><strong>ADR-013/Q9:</strong> External PostgreSQL / SQL Server (No PVC)</span>
+        <span class="chip"><strong>ADR-014/Q10:</strong> ConfigMap &amp; Masked/Audited Secrets</span>
+        <span class="chip"><strong>ADR-008/Q4:</strong> SSA + Reload on 409 (No Force)</span>
+        <span class="chip"><strong>ADR-010/Q2:</strong> <code>vela:users</code> NS Reader + Manual Fallback</span>
+        <span class="chip"><strong>ADR-011/Q3:</strong> Compact Audit Summary</span>
+        <span class="chip"><strong>Q1:</strong> <code>vela-user</code> Own Audit Only</span>
+        <span class="chip"><strong>Q5:</strong> Force Temp Password Change</span>
+        <span class="chip"><strong>Q6/Q7:</strong> CodeMirror 6 + Bundled WOFF2</span>
+      </div>
+      <div class="doc-links">
+        <a class="doc-link" href="../10-architecture-overview.md">10-architecture-overview.md<small>Context, containers &amp; scope</small></a>
+        <a class="doc-link" href="../11-backend-design.md">11-backend-design.md<small>Modules, SignalR watch, WS &amp; SSA</small></a>
+        <a class="doc-link" href="../12-auth-and-security.md">12-auth-and-security.md<small>Argon2id, RBAC, threats &amp; exec</small></a>
+        <a class="doc-link" href="../13-data-model-and-audit.md">13-data-model-and-audit.md<small>DB schema &amp; audit retention</small></a>
+        <a class="doc-link" href="../14-api-spec.md">14-api-spec.md<small>REST, SignalR &amp; WebSocket APIs</small></a>
+        <a class="doc-link" href="../15-deployment.md">15-deployment.md<small>Dockerfile, manifests &amp; probes</small></a>
+        <a class="doc-link" href="../16-adr.md">16-adr.md<small>ADR-001 through ADR-012</small></a>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      root.setAttribute("data-theme", prefersDark ? "dark" : "light");
+      document.getElementById("themeToggle").addEventListener("click", function () {
+        var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+      });
+    })();
+  </script>
+</body>
+</html>

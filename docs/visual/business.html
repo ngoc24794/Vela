@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vela — Business &amp; Product Visual Explainer</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #121a2f;
+      --surface-2: #19233f;
+      --border: #263354;
+      --text: #e6ecff;
+      --muted: #9aa9cc;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.14);
+      --rose: #fb7185;
+      --rose-soft: rgba(251, 113, 133, 0.14);
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    html[data-theme="light"] {
+      --bg: #f4f7fb;
+      --surface: #ffffff;
+      --surface-2: #eef2f9;
+      --border: #d5dfef;
+      --text: #111827;
+      --muted: #4b5563;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.1);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.1);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.1);
+      --rose: #e11d48;
+      --rose-soft: rgba(225, 29, 72, 0.1);
+      --shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      padding: 24px 16px 48px;
+    }
+    .container { max-width: 1120px; margin: 0 auto; display: grid; gap: 20px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 18px 22px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; box-shadow: var(--shadow);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), #818cf8);
+      display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 18px;
+    }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+    .subtitle { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+    .theme-btn {
+      cursor: pointer; border: 1px solid var(--border); background: var(--surface-2);
+      color: var(--text); padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    }
+    .theme-btn:hover { border-color: var(--accent); }
+    section {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px 22px; box-shadow: var(--shadow);
+    }
+    .sec-head {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+      margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 8px;
+    }
+    h2 { margin: 0; font-size: 16px; }
+    .doc-tag {
+      font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent); text-decoration: none;
+    }
+    .tldr { margin: 0; padding-left: 18px; display: grid; gap: 8px; font-size: 14px; }
+    .tldr strong { color: var(--accent); }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+    .grid-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 10px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .card {
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 14px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+    .card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+    .badge {
+      display: inline-block; font-size: 11px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px;
+    }
+    .b-blue { background: var(--accent-soft); color: var(--accent); }
+    .b-green { background: var(--green-soft); color: var(--green); }
+    .b-amber { background: var(--amber-soft); color: var(--amber); }
+    .b-rose { background: var(--rose-soft); color: var(--rose); }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .pill {
+      font-size: 12px; padding: 5px 10px; border-radius: 8px;
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.03em; }
+    .svg-wrap { overflow-x: auto; padding: 6px 0; }
+    svg text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+    .decisions { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; }
+    .dec-item {
+      font-size: 12px; padding: 8px 10px; border-radius: 8px;
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .dec-item b { color: var(--green); }
+    .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    .links a {
+      color: var(--accent); text-decoration: none; font-size: 13px; font-weight: 600;
+      padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
+    }
+    .links a:hover { border-color: var(--accent); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo">V</div>
+        <div>
+          <h1>Vela — Business &amp; Product Overview</h1>
+          <p class="subtitle">2-minute visual summary of product scope, RBAC impersonation, MVP features, and domain glossary</p>
+        </div>
+      </div>
+      <button class="theme-btn" id="themeToggle" type="button">Switch to Light Mode</button>
+    </header>
+
+    <!-- SECTION 1: 3-BULLET SUMMARY -->
+    <section>
+      <div class="sec-head">
+        <h2>1. What You Need to Know</h2>
+        <span class="badge b-blue">TL;DR</span>
+      </div>
+      <ul class="tldr">
+        <li><strong>Stateless in-cluster monolith:</strong> One container image (.NET 9 + React SPA) + external SQL DB (PostgreSQL / SQL Server)—no PVC, no OIDC/IdP, no multi-cluster, no metrics/alerts in MVP.</li>
+        <li><strong>Local accounts + Kubernetes RBAC:</strong> Vela manages users/passwords locally and forwards every k8s call with <code>Impersonate-User: vela:&lt;username&gt;</code> &amp; <code>Impersonate-Group</code> so k8s RBAC is authoritative.</li>
+        <li><strong>Complete MVP operations + auditability:</strong> Real-time Watch for 9 core resources (incl. ConfigMap &amp; Secret), WebSocket logs &amp; <code>exec</code>, 5 safe mutations, bilingual EN/VI UI, and an immutable audit log.</li>
+      </ul>
+    </section>
+
+    <!-- SECTION 2: PRODUCT OVERVIEW -->
+    <section>
+      <div class="sec-head">
+        <h2>2. Personas, Scope &amp; Roadmap</h2>
+        <a class="doc-tag" href="../01-product-overview.md">01-product-overview.md</a>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <h3>DevOps / SRE <span class="badge b-blue">vela-admin</span></h3>
+          <p>Cluster-wide health, emergency YAML edits/rollbacks, user &amp; group management, full audit log.</p>
+        </div>
+        <div class="card">
+          <h3>Developer <span class="badge b-green">vela-user</span></h3>
+          <p>Namespace-scoped workloads, live logs, <code>exec</code> shell, scale/restart/rollback, own audit history.</p>
+        </div>
+        <div class="card">
+          <h3>Viewer / QA <span class="badge b-amber">vela-user</span></h3>
+          <p>Read-only inspection of pods, events, and logs; all mutations &amp; <code>exec</code> denied by k8s RBAC.</p>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top:12px;">
+        <div class="card">
+          <h3>In MVP <span class="badge b-green">Phase 1</span></h3>
+          <p>9 core resources (incl. ConfigMap &amp; Secret), Watch, WebSocket Logs/Exec, Scale/Restart/Rollback/Edit YAML/Delete, Audit Log, EN/VI, Dark/Light, <code>Ctrl+K</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Out of MVP <span class="badge b-rose">Phase 2–3</span></h3>
+          <p>OIDC/IdP, Multi-cluster, Prometheus/Metrics/Alerts, CRDs, Helm, StatefulSets/Jobs, YAML dry-run diff.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: ROLES & IMPERSONATION -->
+    <section>
+      <div class="sec-head">
+        <h2>3. Roles &amp; Kubernetes Impersonation Model</h2>
+        <a class="doc-tag" href="../02-roles-permissions.md">02-roles-permissions.md</a>
+      </div>
+      <div class="svg-wrap">
+        <svg viewBox="0 0 960 150" width="100%" height="150" role="img" aria-label="Vela Impersonation Flow">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa" />
+            </marker>
+          </defs>
+          <rect x="10" y="30" width="175" height="84" rx="10" fill="var(--surface-2)" stroke="var(--border)" />
+          <text x="97" y="62" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">1. Browser (SPA)</text>
+          <text x="97" y="84" text-anchor="middle" fill="var(--muted)" font-size="11">Session Cookie + CSRF</text>
+
+          <line x1="185" y1="72" x2="255" y2="72" stroke="#60a5fa" stroke-width="2" marker-end="url(#arr)" />
+
+          <rect x="260" y="20" width="240" height="104" rx="10" fill="var(--surface-2)" stroke="#60a5fa" />
+          <text x="380" y="48" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">2. Vela Backend (.NET 9)</text>
+          <text x="380" y="68" text-anchor="middle" fill="var(--muted)" font-size="11">Resolve local user &amp; k8sGroups</text>
+          <text x="380" y="88" text-anchor="middle" fill="#34d399" font-size="11">Impersonate-User: vela:&lt;user&gt;</text>
+          <text x="380" y="106" text-anchor="middle" fill="#34d399" font-size="11">Impersonate-Group: vela:users, ...</text>
+
+          <line x1="500" y1="72" x2="575" y2="72" stroke="#60a5fa" stroke-width="2" marker-end="url(#arr)" />
+
+          <rect x="580" y="20" width="195" height="104" rx="10" fill="var(--surface-2)" stroke="var(--border)" />
+          <text x="677" y="50" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">3. kube-apiserver</text>
+          <text x="677" y="72" text-anchor="middle" fill="var(--muted)" font-size="11">Verify Vela SA impersonate</text>
+          <text x="677" y="92" text-anchor="middle" fill="var(--muted)" font-size="11">Evaluate k8s RBAC</text>
+          <text x="677" y="110" text-anchor="middle" fill="#fbbf24" font-size="11">Allow (200) / Deny (403)</text>
+
+          <line x1="775" y1="72" x2="825" y2="72" stroke="#60a5fa" stroke-width="2" marker-end="url(#arr)" />
+
+          <rect x="830" y="30" width="120" height="84" rx="10" fill="var(--surface-2)" stroke="var(--border)" />
+          <text x="890" y="64" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">4. Audit Log</text>
+          <text x="890" y="84" text-anchor="middle" fill="var(--muted)" font-size="11">All mutations</text>
+        </svg>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Layer</th><th>Identity / Scope</th><th>Enforced By</th><th>Key Rules</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Vela App Role</strong></td><td><code>vela-admin</code> vs <code>vela-user</code></td><td>Vela Backend</td><td><code>vela-admin</code>: users/groups &amp; all audit logs. <code>vela-user</code>: own password &amp; own audit entries only.</td></tr>
+          <tr><td><strong>Base k8s Group</strong></td><td><code>vela:users</code> (default)</td><td>k8s RBAC</td><td>Base <code>ClusterRole</code> for <code>namespaces</code> get/list/watch; UI falls back to manual entry if denied.</td></tr>
+          <tr><td><strong>Cluster Resources</strong></td><td>Namespace, Node, Pod, Deployment, Service, Ingress, Event, ConfigMap, Secret</td><td>k8s RBAC</td><td><code>vela-admin</code> does not auto-grant cluster-admin; k8s <code>RoleBinding</code>/<code>ClusterRoleBinding</code> is authoritative.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- SECTION 4: FUNCTIONAL SPEC -->
+    <section>
+      <div class="sec-head">
+        <h2>4. MVP Functional Capabilities (F1–F11)</h2>
+        <a class="doc-tag" href="../03-functional-spec.md">03-functional-spec.md</a>
+      </div>
+      <div class="grid-5">
+        <div class="card"><h3>F1 Auth &amp; Sessions</h3><p>Hashed passwords, 1st-login forced password change, clean logout/401.</p></div>
+        <div class="card"><h3>F2 User Admin</h3><p>Create/edit/disable users, assign k8s groups, temp password reset.</p></div>
+        <div class="card"><h3>F3 Dashboard</h3><p>Nodes, Pods, Deployments, Events summary; namespace-scoped Watch.</p></div>
+        <div class="card"><h3>F4 Watch Browsing</h3><p>9 resource types, filters, detail + YAML view, auto-reconnect.</p></div>
+        <div class="card"><h3>F5 Live Logs</h3><p>WebSocket stream, container switch, tail, timestamps, previous, download.</p></div>
+        <div class="card"><h3>F6 Exec Terminal</h3><p>Interactive WebSocket shell (<code>/bin/sh</code>, <code>/bin/bash</code>), resize, audited.</p></div>
+        <div class="card"><h3>F7 Mutations (5)</h3><p>Scale, Restart, Rollback, Delete, Edit YAML (CodeMirror 6, 409 reload+merge).</p></div>
+        <div class="card"><h3>F8 Audit Log</h3><p>Append-only mutations + compact summary (no full YAML diff).</p></div>
+        <div class="card"><h3>F9 Ctrl+K Palette</h3><p>Keyboard-first jump to resources, namespaces, and UI actions.</p></div>
+        <div class="card"><h3>F10 EN/VI &amp; Theme</h3><p>Instant bilingual switch, Light/Dark mode, bundled offline fonts.</p></div>
+        <div class="card"><h3>F11 ConfigMap &amp; Secret</h3><p>All common Secret types, masked by default, audited reveal, typed forms + YAML.</p></div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: GLOSSARY -->
+    <section>
+      <div class="sec-head">
+        <h2>5. Shared Domain Glossary</h2>
+        <a class="doc-tag" href="../04-glossary.md">04-glossary.md</a>
+      </div>
+      <div class="grid-4">
+        <div class="card"><h3>Vela</h3><p>In-cluster, single-cluster k8s admin monolith (.NET 9 + React SPA).</p></div>
+        <div class="card"><h3>Cluster</h3><p>The single Kubernetes cluster running and managed by Vela.</p></div>
+        <div class="card"><h3>Namespace</h3><p>Virtual isolation boundary scoping workloads and <code>RoleBinding</code>s.</p></div>
+        <div class="card"><h3>Workload</h3><p>Container-running resources (MVP: <code>Pod</code> &amp; <code>Deployment</code>).</p></div>
+        <div class="card"><h3>Role (Vela role)</h3><p>App-level role (<code>vela-admin</code> / <code>vela-user</code>) for Vela admin &amp; audit.</p></div>
+        <div class="card"><h3>Group</h3><p>k8s group string sent via <code>Impersonate-Group</code> header.</p></div>
+        <div class="card"><h3>Impersonation</h3><p>SA token + <code>Impersonate-User</code>/<code>Group</code> headers for native RBAC.</p></div>
+        <div class="card"><h3>Audit entry</h3><p>Immutable record of actor, target, action, outcome, compact summary.</p></div>
+      </div>
+    </section>
+
+    <!-- SECTION 6: DECISIONS & SOURCE LINKS -->
+    <section>
+      <div class="sec-head">
+        <h2>6. Decisions Already Made (Q1–Q10) &amp; Source Docs</h2>
+        <span class="badge b-green">Settled</span>
+      </div>
+      <div class="decisions">
+        <div class="dec-item"><b>Q1:</b> <code>vela-user</code> sees own audit entries; <code>vela-admin</code> sees all.</div>
+        <div class="dec-item"><b>Q2:</b> Base <code>ClusterRole</code> for <code>vela:users</code> + manual namespace fallback.</div>
+        <div class="dec-item"><b>Q3:</b> Audit stores compact request summary only (no YAML diff).</div>
+        <div class="dec-item"><b>Q4:</b> On <code>409</code> conflict: reload &amp; merge; no force apply.</div>
+        <div class="dec-item"><b>Q5:</b> Forced password change on 1st login with temp password.</div>
+        <div class="dec-item"><b>Q6:</b> YAML editor is <strong>CodeMirror 6</strong>.</div>
+        <div class="dec-item"><b>Q7:</b> Inter &amp; JetBrains Mono WOFF2 bundled in image.</div>
+        <div class="dec-item"><b>Q8:</b> <code>Impersonate-User</code> prefix is <code>vela:&lt;username&gt;</code>.</div>
+        <div class="dec-item"><b>Q9:</b> External SQL DB (<strong>PostgreSQL</strong> or <strong>SQL Server</strong>); stateless, no SQLite/PVC.</div>
+        <div class="dec-item"><b>Q10:</b> MVP manages <strong>ConfigMap &amp; Secret</strong> (masked, audited reveal, typed forms).</div>
+      </div>
+      <div class="links">
+        <a href="../01-product-overview.md">01-product-overview.md</a>
+        <a href="../02-roles-permissions.md">02-roles-permissions.md</a>
+        <a href="../03-functional-spec.md">03-functional-spec.md</a>
+        <a href="../04-glossary.md">04-glossary.md</a>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById("themeToggle");
+      var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+      function apply(theme) {
+        root.setAttribute("data-theme", theme);
+        btn.textContent = theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
+      }
+      apply(prefersLight ? "light" : "dark");
+      btn.addEventListener("click", function () {
+        apply(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+      });
+    })();
+  </script>
+</body>
+</html>

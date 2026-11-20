@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vela — Direction B: Friendly &amp; Alive Prototype</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- AUTH VIEW (Login + First-Login Change Password) -->
+  <div id="authView" class="auth-wrap hidden">
+    <div class="auth-card" role="main" aria-label="Sign in to Vela">
+      <div class="auth-art">
+        <div>
+          <div class="brand" style="padding:0; margin-bottom:18px;">
+            <div class="brand-mark" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 18H2a4 4 0 0 0 4 4h12a4 4 0 0 0 4-4Z"/><path d="M21 14 10 2v12"/><path d="M10 2 3 14h7"/></svg>
+            </div>
+            <div>
+              <div class="brand-name">Vela</div>
+              <div class="brand-sub" data-i18n="brandSub">Cluster Mission Control</div>
+            </div>
+          </div>
+          <h2 id="authGreeting" style="margin:0 0 8px; font-size:22px; letter-spacing:-0.02em;" data-i18n="authTitle">Smooth sailing for your cluster.</h2>
+          <p style="margin:0; font-size:13.5px; color:var(--text-muted);" data-i18n="authDesc">Sign in with your Vela account. Every action is enforced by Kubernetes RBAC impersonation.</p>
+        </div>
+        <svg viewBox="0 0 260 120" width="100%" height="110" aria-hidden="true">
+          <circle cx="215" cy="28" r="18" fill="var(--coral-bright)" opacity="0.25"/>
+          <path d="M20 96 Q 90 80 150 96 T 245 94" fill="none" stroke="var(--primary)" stroke-width="2.5" opacity="0.45"/>
+          <path d="M115 86 L115 24 L165 78 Z" fill="var(--primary)" opacity="0.88"/>
+          <path d="M110 86 L110 38 L78 78 Z" fill="var(--coral-bright)" opacity="0.85"/>
+          <path d="M68 88 L178 88 L164 102 L82 102 Z" fill="var(--text)" opacity="0.85"/>
+        </svg>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-sm" id="authLangBtn" type="button">EN / VI</button>
+          <button class="btn btn-sm" id="authThemeBtn" type="button">Theme</button>
+        </div>
+      </div>
+
+      <!-- Login Form -->
+      <form id="loginForm" class="auth-form">
+        <h2 style="margin:0; font-size:18px;" data-i18n="signIn">Sign in</h2>
+        <label class="field">
+          <span data-i18n="username">Username</span>
+          <input class="input" id="loginUser" type="text" value="linh.sre" required />
+        </label>
+        <label class="field">
+          <span data-i18n="password">Password</span>
+          <input class="input" id="loginPass" type="password" value="••••••••••••" required />
+        </label>
+        <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text-muted);">
+          <input type="checkbox" id="simulateFirstLogin" />
+          <span data-i18n="simFirstLogin">Simulate first login (admin-issued temporary password)</span>
+        </label>
+        <button class="btn btn-primary" type="submit" style="justify-content:center;" data-i18n="signInBtn">Sign in to Vela</button>
+      </form>
+
+      <!-- Forced Password Change Form -->
+      <form id="changePwdForm" class="auth-form hidden">
+        <div class="banner banner-warn" style="padding:10px 12px;">
+          <strong data-i18n="firstLoginWarn">Password update required before accessing the cluster.</strong>
+        </div>
+        <h2 style="margin:0; font-size:18px;" data-i18n="changePwdTitle">Set your new password</h2>
+        <label class="field">
+          <span data-i18n="newPwd">New password (min 12 chars)</span>
+          <input class="input" id="newPwdInput" type="password" value="Vela-Safe-2026!" minlength="12" required />
+        </label>
+        <label class="field">
+          <span data-i18n="confirmPwd">Confirm new password</span>
+          <input class="input" id="confirmPwdInput" type="password" value="Vela-Safe-2026!" minlength="12" required />
+        </label>
+        <button class="btn btn-primary" type="submit" style="justify-content:center;" data-i18n="savePwdBtn">Update password &amp; continue</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- AUTHENTICATED APP SHELL -->
+  <div id="appShell" class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 18H2a4 4 0 0 0 4 4h12a4 4 0 0 0 4-4Z"/><path d="M21 14 10 2v12"/><path d="M10 2 3 14h7"/></svg>
+        </div>
+        <div>
+          <div class="brand-name">Vela</div>
+          <div class="brand-sub">prod-ap-southeast-1</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="nav-group-label" data-i18n="navOverview">Overview</div>
+        <div class="nav-list">
+          <button class="nav-item active" data-route="dashboard" type="button">
+            <span class="nav-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+              <span data-i18n="navDashboard">Dashboard</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="nav-group-label" data-i18n="navWorkloads">Workloads &amp; Config</div>
+        <div class="nav-list">
+          <button class="nav-item" data-route="pods" type="button">
+            <span class="nav-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+              <span data-i18n="navPods">Pods</span>
+            </span>
+            <span class="nav-pill tabular" id="podCountPill">6</span>
+          </button>
+          <button class="nav-item" data-route="deployments" type="button">
+            <span class="nav-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              <span data-i18n="navDeployments">Deployments</span>
+            </span>
+          </button>
+          <button class="nav-item" data-route="configmaps" type="button">
+            <span class="nav-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span data-i18n="navConfigMaps">ConfigMaps</span>
+            </span>
+          </button>
+          <button class="nav-item" data-route="secrets" type="button">
+            <span class="nav-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span data-i18n="navSecrets">Secrets</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="nav-group-label" data-i18n="navGovernance">Governance</div>
+        <div class="nav-list">
+          <button class="nav-item" data-route="audit" type="button">
+            <span class="nav-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span data-i18n="navAudit">Audit Log</span>
+            </span>
+          </button>
+          <button class="nav-item" data-route="users" type="button">
+            <span class="nav-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
+              <span data-i18n="navUsers">Users Admin</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div style="font-weight:700;" id="currentUserLabel">linh.sre</div>
+        <div style="color:var(--text-muted); margin-bottom:8px;" class="mono">vela:linh.sre · vela-admin</div>
+        <button class="btn btn-sm" id="logoutBtn" type="button" style="width:100%; justify-content:center;" data-i18n="signOut">Sign out / Login screen</button>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; color:var(--text-muted);">
+            <span data-i18n="nsLabel">Namespace:</span>
+            <select id="nsSelect" class="select-pill" aria-label="Namespace filter">
+              <option value="all">All Namespaces</option>
+              <option value="production">production</option>
+              <option value="payments">payments</option>
+              <option value="staging">staging</option>
+            </select>
+          </label>
+          <span class="watch-chip" title="Kubernetes Watch API connected">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span data-i18n="watchLive">Watch Live</span>
+          </span>
+        </div>
+
+        <div class="topbar-right">
+          <button class="btn" id="cmdOpenBtn" type="button" aria-label="Open Command Palette">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <span data-i18n="searchPalette">Quick Jump</span>
+            <kbd class="mono" style="font-size:11px; opacity:0.75;">Ctrl+K</kbd>
+          </button>
+          <button class="btn" id="langBtn" type="button" aria-label="Toggle language">EN / VI</button>
+          <button class="btn" id="themeBtn" type="button" aria-label="Toggle theme">Dark</button>
+        </div>
+      </header>
+
+      <main class="content" id="mainContent" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- COMMAND PALETTE MODAL -->
+  <div id="cmdModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="modal">
+      <input id="cmdInput" class="input" type="text" placeholder="Jump to screen, namespace, or action..." aria-label="Search commands" />
+      <div id="cmdList" class="cmd-list"></div>
+      <div style="font-size:11.5px; color:var(--text-subtle); display:flex; justify-content:space-between;">
+        <span>↑↓ Navigate · Enter Open · Esc Close</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- GENERIC ACTION MODAL (Reveal Secret / Scale / Create User) -->
+  <div id="actionModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="actionModalTitle">
+    <div class="modal">
+      <h2 id="actionModalTitle" style="margin:0; font-size:17px;">Confirm</h2>
+      <div id="actionModalBody"></div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
