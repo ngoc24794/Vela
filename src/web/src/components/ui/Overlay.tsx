@@ -169,7 +169,7 @@ export function Dialog({
             X
           </Button>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-0.5">{children}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-1 py-1 -mx-1">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 mt-4 pt-3 border-t border-[var(--border)] shrink-0">{footer}</div>}
       </div>
     </div>

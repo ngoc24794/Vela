@@ -126,8 +126,16 @@ export function CertManagerIssueDialog({
   const [rulePathType, setRulePathType] = React.useState("Prefix");
   const [busy, setBusy] = React.useState(false);
 
+  const wasOpenRef = React.useRef(false);
+
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
     const initNs =
       existingCert?.namespace ||
       (defaultNamespace && defaultNamespace !== "ALL" ? defaultNamespace : ingresses[0]?.ns || "default");
