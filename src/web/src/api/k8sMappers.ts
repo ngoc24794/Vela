@@ -313,11 +313,19 @@ export function mapIngressDto(raw: unknown): IngressItem {
     }
   }
 
+  const tlsEntries: IngressItem["tlsEntries"] = tlsArr
+    .map((t: AnyRecord) => ({
+      secretName: String(t?.secretName || ""),
+      hosts: Array.isArray(t?.hosts) ? t.hosts.map((h: unknown) => String(h || "").trim()).filter(Boolean) : []
+    }))
+    .filter((t) => t.secretName || t.hosts.length > 0);
+
   return {
     name: String(ing.name || meta.name || ""),
     ns: String(ing.namespace || ing.ns || meta.namespace || "default"),
     className: String(ing.ingressClassName || ing.className || "-"),
     tlsSecret: String(ing.tlsSecret || tlsArr[0]?.secretName || "-"),
+    tlsEntries,
     address: String(ing.address || lbIps || ing.loadBalancerIP || "-"),
     age: String(ing.age || formatAge(createdAt)),
     createdAt: createdAt ? String(createdAt) : undefined,

@@ -939,6 +939,321 @@ data:
         Assert.False(notInstalledStatus.GetProperty("installed").GetBoolean());
         var notInstalledCerts = await (await client.GetAsync("/api/v1/cert-manager/certificates?namespace=prod")).Content.ReadFromJsonAsync<JsonElement>();
         Assert.False(notInstalledCerts.GetProperty("installed").GetBoolean());
+        _fakeKube.CertManagerInstalled = true;
+    }
+
+    [Fact]
+    public async Task CertManager_Ingress_Attach_Preserves_Existing_Rules_Metadata_And_Unions_Tls_Hosts()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        var csrf = await LoginAsync(client, "admin", "BootstrapTempPassword!123", "AdminStrong!123");
+
+        _fakeKube.CertManagerInstalled = true;
+        _fakeKube.LastSavedIngressBody = null;
+        _fakeKube.CustomIngressJson = JsonSerializer.Serialize(new
+        {
+            apiVersion = "networking.k8s.io/v1",
+            kind = "Ingress",
+            metadata = new
+            {
+                name = "api-ing",
+                @namespace = "prod",
+                resourceVersion = "61",
+                labels = new Dictionary<string, string> { ["team"] = "core" },
+                annotations = new Dictionary<string, string>
+                {
+                    ["nginx.ingress.kubernetes.io/proxy-body-size"] = "50m"
+                }
+            },
+            spec = new
+            {
+                ingressClassName = "nginx",
+                defaultBackend = new
+                {
+                    service = new { name = "fallback-svc", port = new { number = 80 } }
+                },
+                tls = new[]
+                {
+                    new { secretName = "shared-tls", hosts = new[] { "existing.vela.test", "api.vela.test" } }
+                },
+                rules = new[]
+                {
+                    new
+                    {
+                        host = "api.vela.test",
+                        http = new
+                        {
+                            paths = new[]
+                            {
+                                new
+                                {
+                                    path = "/v2",
+                                    pathType = "Exact",
+                                    backend = new
+                                    {
+                                        service = new { name = "api-svc", port = new { number = 8080 } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        try
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/namespaces/prod/cert-manager/certificates")
+            {
+                Content = JsonContent.Create(new
+                {
+                    name = "shared-cert",
+                    secretName = "shared-tls",
+                    issuerName = "letsencrypt-prod",
+                    issuerKind = "ClusterIssuer",
+                    dnsNames = new[] { "api.vela.test", "new-customer.vela.test" },
+                    attachIngressName = "api-ing",
+                    ingressResourceVersion = "61",
+                    addMissingRules = true,
+                    backendServiceName = "web-svc",
+                    backendServicePort = "80",
+                    rulePath = "/",
+                    rulePathType = "Prefix"
+                })
+            };
+            req.Headers.Add("X-CSRF-TOKEN", csrf);
+            var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(json.GetProperty("ingressAttached").GetBoolean());
+            Assert.Equal(new[] { "new-customer.vela.test" },
+                json.GetProperty("addedRuleHosts").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Equal(new[] { "api.vela.test" },
+                json.GetProperty("preservedRuleHosts").EnumerateArray().Select(e => e.GetString()).ToArray());
+
+            Assert.NotNull(_fakeKube.LastSavedIngressBody);
+            var saved = JsonDocument.Parse(_fakeKube.LastSavedIngressBody!).RootElement;
+
+            // Preserve labels, unrelated annotations, ingressClassName, and defaultBackend
+            var meta = saved.GetProperty("metadata");
+            Assert.Equal("core", meta.GetProperty("labels").GetProperty("team").GetString());
+            var annotations = meta.GetProperty("annotations");
+            Assert.Equal("50m", annotations.GetProperty("nginx.ingress.kubernetes.io/proxy-body-size").GetString());
+            Assert.Equal("letsencrypt-prod", annotations.GetProperty("cert-manager.io/cluster-issuer").GetString());
+
+            var spec = saved.GetProperty("spec");
+            Assert.Equal("nginx", spec.GetProperty("ingressClassName").GetString());
+            Assert.Equal("fallback-svc", spec.GetProperty("defaultBackend").GetProperty("service").GetProperty("name").GetString());
+
+            // spec.tls hosts on shared-tls must be unioned (existing.vela.test must NOT be dropped)
+            var tlsEntries = spec.GetProperty("tls").EnumerateArray().ToArray();
+            Assert.Single(tlsEntries);
+            var tlsHosts = tlsEntries[0].GetProperty("hosts").EnumerateArray().Select(h => h.GetString()).ToArray();
+            Assert.Equal(new[] { "existing.vela.test", "api.vela.test", "new-customer.vela.test" }, tlsHosts);
+
+            // spec.rules: existing rule untouched, new rule appended
+            var rules = spec.GetProperty("rules").EnumerateArray().ToArray();
+            Assert.Equal(2, rules.Length);
+
+            Assert.Equal("api.vela.test", rules[0].GetProperty("host").GetString());
+            var existingPath = rules[0].GetProperty("http").GetProperty("paths")[0];
+            Assert.Equal("/v2", existingPath.GetProperty("path").GetString());
+            Assert.Equal("Exact", existingPath.GetProperty("pathType").GetString());
+            Assert.Equal("api-svc", existingPath.GetProperty("backend").GetProperty("service").GetProperty("name").GetString());
+            Assert.Equal(8080, existingPath.GetProperty("backend").GetProperty("service").GetProperty("port").GetProperty("number").GetInt32());
+
+            Assert.Equal("new-customer.vela.test", rules[1].GetProperty("host").GetString());
+            var addedPath = rules[1].GetProperty("http").GetProperty("paths")[0];
+            Assert.Equal("/", addedPath.GetProperty("path").GetString());
+            Assert.Equal("Prefix", addedPath.GetProperty("pathType").GetString());
+            Assert.Equal("web-svc", addedPath.GetProperty("backend").GetProperty("service").GetProperty("name").GetString());
+            Assert.Equal(80, addedPath.GetProperty("backend").GetProperty("service").GetProperty("port").GetProperty("number").GetInt32());
+        }
+        finally
+        {
+            _fakeKube.CustomIngressJson = null;
+            _fakeKube.LastSavedIngressBody = null;
+        }
+    }
+
+    [Fact]
+    public async Task CertManager_Ingress_Attach_Blocks_Conflicting_Tls_Host_Unless_Reassign_OptIn()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        var csrf = await LoginAsync(client, "admin", "BootstrapTempPassword!123", "AdminStrong!123");
+
+        _fakeKube.CertManagerInstalled = true;
+        _fakeKube.LastSavedIngressBody = null;
+        _fakeKube.CustomIngressJson = JsonSerializer.Serialize(new
+        {
+            apiVersion = "networking.k8s.io/v1",
+            kind = "Ingress",
+            metadata = new { name = "api-ing", @namespace = "prod", resourceVersion = "70" },
+            spec = new
+            {
+                ingressClassName = "nginx",
+                tls = new[]
+                {
+                    new { secretName = "other-tls", hosts = new[] { "keep-me.vela.test", "conflict.vela.test" } },
+                    new { secretName = "solo-tls", hosts = new[] { "solo.vela.test" } }
+                },
+                rules = new[] { new { host = "keep-me.vela.test" } }
+            }
+        });
+
+        try
+        {
+            var certCountBefore = _fakeKube.CertificateMutationCount;
+
+            // 1. Blocked with 409 INGRESS_TLS_HOST_CONFLICT when reassignConflictingTlsHosts=false
+            var blockedReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/namespaces/prod/cert-manager/certificates")
+            {
+                Content = JsonContent.Create(new
+                {
+                    name = "conflict-cert",
+                    secretName = "new-tls",
+                    issuerName = "letsencrypt-prod",
+                    issuerKind = "ClusterIssuer",
+                    dnsNames = new[] { "conflict.vela.test", "solo.vela.test" },
+                    attachIngressName = "api-ing",
+                    ingressResourceVersion = "70",
+                    reassignConflictingTlsHosts = false
+                })
+            };
+            blockedReq.Headers.Add("X-CSRF-TOKEN", csrf);
+            var blockedResp = await client.SendAsync(blockedReq);
+            Assert.Equal(HttpStatusCode.Conflict, blockedResp.StatusCode);
+            var blockedJson = await blockedResp.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("INGRESS_TLS_HOST_CONFLICT", blockedJson.GetProperty("errorCode").GetString());
+            Assert.Contains("conflict.vela.test (currently using other-tls)",
+                blockedJson.GetProperty("detail").GetString());
+            Assert.Null(_fakeKube.LastSavedIngressBody);
+            Assert.Equal(certCountBefore, _fakeKube.CertificateMutationCount);
+
+            // 2. Cleanly moved when reassignConflictingTlsHosts=true (preserving keep-me.vela.test, removing empty solo-tls)
+            var reassignReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/namespaces/prod/cert-manager/certificates")
+            {
+                Content = JsonContent.Create(new
+                {
+                    name = "conflict-cert",
+                    secretName = "new-tls",
+                    issuerName = "letsencrypt-prod",
+                    issuerKind = "ClusterIssuer",
+                    dnsNames = new[] { "conflict.vela.test", "solo.vela.test" },
+                    attachIngressName = "api-ing",
+                    ingressResourceVersion = "70",
+                    reassignConflictingTlsHosts = true
+                })
+            };
+            reassignReq.Headers.Add("X-CSRF-TOKEN", csrf);
+            var reassignResp = await client.SendAsync(reassignReq);
+            Assert.Equal(HttpStatusCode.OK, reassignResp.StatusCode);
+
+            Assert.NotNull(_fakeKube.LastSavedIngressBody);
+            var saved = JsonDocument.Parse(_fakeKube.LastSavedIngressBody!).RootElement;
+            var tlsEntries = saved.GetProperty("spec").GetProperty("tls").EnumerateArray().ToArray();
+
+            // other-tls still exists with keep-me.vela.test; solo-tls removed (empty); new-tls added
+            Assert.Equal(2, tlsEntries.Length);
+            var otherTls = tlsEntries.Single(t => t.GetProperty("secretName").GetString() == "other-tls");
+            Assert.Equal(new[] { "keep-me.vela.test" },
+                otherTls.GetProperty("hosts").EnumerateArray().Select(h => h.GetString()).ToArray());
+
+            var newTls = tlsEntries.Single(t => t.GetProperty("secretName").GetString() == "new-tls");
+            Assert.Equal(new[] { "conflict.vela.test", "solo.vela.test" },
+                newTls.GetProperty("hosts").EnumerateArray().Select(h => h.GetString()).ToArray());
+        }
+        finally
+        {
+            _fakeKube.CustomIngressJson = null;
+            _fakeKube.LastSavedIngressBody = null;
+        }
+    }
+
+    [Fact]
+    public async Task CertManager_Ingress_Attach_Rejects_Stale_ResourceVersion_And_Invalid_Backend_Before_Mutating()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        var csrf = await LoginAsync(client, "admin", "BootstrapTempPassword!123", "AdminStrong!123");
+
+        _fakeKube.CertManagerInstalled = true;
+        _fakeKube.LastSavedIngressBody = null;
+        _fakeKube.CustomIngressJson = null; // Default api-ing has resourceVersion = "61"
+
+        var certCountBefore = _fakeKube.CertificateMutationCount;
+
+        // 1. Stale ingressResourceVersion -> 409 K8S_CONFLICT, nothing mutated
+        var staleReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/namespaces/prod/cert-manager/certificates")
+        {
+            Content = JsonContent.Create(new
+            {
+                name = "stale-cert",
+                secretName = "stale-tls",
+                issuerName = "letsencrypt-prod",
+                issuerKind = "ClusterIssuer",
+                dnsNames = new[] { "new.vela.test" },
+                attachIngressName = "api-ing",
+                ingressResourceVersion = "59"
+            })
+        };
+        staleReq.Headers.Add("X-CSRF-TOKEN", csrf);
+        var staleResp = await client.SendAsync(staleReq);
+        Assert.Equal(HttpStatusCode.Conflict, staleResp.StatusCode);
+        var staleJson = await staleResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("K8S_CONFLICT", staleJson.GetProperty("errorCode").GetString());
+        Assert.Null(_fakeKube.LastSavedIngressBody);
+        Assert.Equal(certCountBefore, _fakeKube.CertificateMutationCount);
+
+        // 2. addMissingRules=true without backendServiceName/Port -> 422 INVALID_INGRESS_BACKEND, nothing mutated
+        var badBackendReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/namespaces/prod/cert-manager/certificates")
+        {
+            Content = JsonContent.Create(new
+            {
+                name = "bad-backend-cert",
+                secretName = "bad-backend-tls",
+                issuerName = "letsencrypt-prod",
+                issuerKind = "ClusterIssuer",
+                dnsNames = new[] { "new.vela.test" },
+                attachIngressName = "api-ing",
+                ingressResourceVersion = "61",
+                addMissingRules = true
+            })
+        };
+        badBackendReq.Headers.Add("X-CSRF-TOKEN", csrf);
+        var badBackendResp = await client.SendAsync(badBackendReq);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, badBackendResp.StatusCode);
+        var badBackendJson = await badBackendResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("INVALID_INGRESS_BACKEND", badBackendJson.GetProperty("errorCode").GetString());
+        Assert.Null(_fakeKube.LastSavedIngressBody);
+        Assert.Equal(certCountBefore, _fakeKube.CertificateMutationCount);
+
+        // 3. Named port ("http") works cleanly when addMissingRules=true
+        var namedPortReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/namespaces/prod/cert-manager/certificates")
+        {
+            Content = JsonContent.Create(new
+            {
+                name = "named-port-cert",
+                secretName = "named-port-tls",
+                issuerName = "prod-issuer",
+                issuerKind = "Issuer",
+                dnsNames = new[] { "named.vela.test" },
+                attachIngressName = "api-ing",
+                ingressResourceVersion = "61",
+                addMissingRules = true,
+                backendServiceName = "web-svc",
+                backendServicePort = "http"
+            })
+        };
+        namedPortReq.Headers.Add("X-CSRF-TOKEN", csrf);
+        var namedPortResp = await client.SendAsync(namedPortReq);
+        Assert.Equal(HttpStatusCode.OK, namedPortResp.StatusCode);
+        Assert.NotNull(_fakeKube.LastSavedIngressBody);
+        var saved = JsonDocument.Parse(_fakeKube.LastSavedIngressBody!).RootElement;
+        Assert.Equal("prod-issuer", saved.GetProperty("metadata").GetProperty("annotations").GetProperty("cert-manager.io/issuer").GetString());
+        var addedRule = saved.GetProperty("spec").GetProperty("rules").EnumerateArray().Last();
+        Assert.Equal("named.vela.test", addedRule.GetProperty("host").GetString());
+        Assert.Equal("http", addedRule.GetProperty("http").GetProperty("paths")[0].GetProperty("backend").GetProperty("service").GetProperty("port").GetProperty("name").GetString());
     }
 
     private static (string CertPem, string KeyPem, string PfxBase64) CreateEphemeralCertWithSanAndPfx(string pfxPassword)

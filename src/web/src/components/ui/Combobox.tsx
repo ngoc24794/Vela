@@ -14,6 +14,7 @@ export interface ComboboxProps {
   onChange: (value: string) => void;
   options: ComboboxOption[];
   placeholder?: string;
+  searchPlaceholder?: string;
   searchable?: boolean;
   multi?: boolean;
   compact?: boolean;
@@ -28,6 +29,7 @@ export function Combobox({
   onChange,
   options,
   placeholder = "Select...",
+  searchPlaceholder = "Search...",
   searchable = true,
   multi = false,
   compact = false,
@@ -103,7 +105,7 @@ export function Combobox({
   };
 
   return (
-    <div ref={wrapRef} className={cn("relative inline-block", compact ? "min-w-[74px]" : "min-w-[150px]", className)}>
+    <div ref={wrapRef} className={cn("relative inline-block max-w-full min-w-0", compact ? "min-w-[74px]" : "min-w-[150px]", className)}>
       <button
         id={id}
         type="button"
@@ -118,13 +120,13 @@ export function Combobox({
         }}
         onKeyDown={handleKeyDown}
         className={cn(
-          "w-full flex items-center justify-between gap-2 rounded-[8px] border font-semibold cursor-pointer",
+          "w-full min-w-0 flex items-center justify-between gap-2 rounded-[8px] border font-semibold cursor-pointer",
           "bg-[var(--inp-bg)] text-[var(--inp-fg)] border-[var(--inp-bd)] hover:border-[var(--btn-sec-bd-hover)] hover:bg-[var(--btn-sec-bg-hover)] hover:text-[var(--btn-sec-fg-hover)]",
           compact ? "px-2 py-1 text-[12px]" : "px-2.5 py-1.5 text-[12.5px]"
         )}
       >
-        <span className="truncate">{currentLabel}</span>
-        <span aria-hidden="true" className="text-[10px]">
+        <span className="truncate min-w-0 flex-1 text-left">{currentLabel}</span>
+        <span aria-hidden="true" className="text-[10px] shrink-0">
           ▾
         </span>
       </button>
@@ -132,7 +134,7 @@ export function Combobox({
       {open && (
         <div
           className={cn(
-            "v-combo-menu absolute left-0 min-w-full w-max max-w-[300px] z-[95] rounded-[10px] p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.52)]",
+            "v-combo-menu absolute left-0 min-w-full w-max max-w-[min(320px,85vw)] z-[95] rounded-[10px] p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.52)]",
             menuUp ? "bottom-[calc(100%+5px)]" : "top-[calc(100%+5px)]"
           )}
         >
@@ -145,7 +147,7 @@ export function Combobox({
                 setFocusIdx(0);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Search..."
+              placeholder={searchPlaceholder}
               className="mb-1.5 px-2 py-1 text-[12px]"
             />
           )}

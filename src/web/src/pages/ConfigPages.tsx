@@ -620,6 +620,7 @@ export function SecretsPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title={t("config.createSecret")}
+        size="lg"
         footer={
           <>
             <Button onClick={() => setCreateOpen(false)}>{t("common.cancel")}</Button>
@@ -658,10 +659,12 @@ export function SecretsPage() {
             <label className="block text-[12px] mb-1 font-semibold">Name</label>
             <Input className="mono" value={newName} onChange={(e) => setNewName(e.target.value)} />
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="block text-[12px] mb-1 font-semibold">Type</label>
             <Combobox
-              searchable={false}
+              searchable={true}
+              searchPlaceholder={t("config.searchSecretType")}
+              className="w-full"
               value={newType}
               onChange={setNewType}
               options={[

@@ -53,6 +53,8 @@ public sealed class FakeM4KubeApiServer : IAsyncDisposable
 
     public bool CertManagerInstalled { get; set; } = true;
     public string? LastSavedIngressBody { get; set; }
+    public string? CustomIngressJson { get; set; }
+    public int CertificateMutationCount { get; set; }
 
     private FakeM4KubeApiServer(WebApplication app, string baseUrl, string kubeconfigPath)
     {
@@ -610,6 +612,7 @@ public sealed class FakeM4KubeApiServer : IAsyncDisposable
                 {
                     if (req.Method == "POST")
                     {
+                        instance.CertificateMutationCount++;
                         context.Response.StatusCode = StatusCodes.Status201Created;
                         await context.Response.WriteAsync(body);
                         return;
@@ -642,8 +645,15 @@ public sealed class FakeM4KubeApiServer : IAsyncDisposable
                     return;
                 }
 
-                if (path == "/apis/cert-manager.io/v1/namespaces/prod/certificates/new-cert")
+                if (path.StartsWith("/apis/cert-manager.io/v1/namespaces/prod/certificates/", StringComparison.Ordinal))
                 {
+                    if (req.Method == "PUT")
+                    {
+                        instance.CertificateMutationCount++;
+                        await context.Response.WriteAsync(body);
+                        return;
+                    }
+
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     await context.Response.WriteAsync(JsonSerializer.Serialize(new { kind = "Status", reason = "NotFound", code = 404 }));
                     return;
@@ -676,6 +686,12 @@ public sealed class FakeM4KubeApiServer : IAsyncDisposable
                 {
                     instance.LastSavedIngressBody = body;
                     await context.Response.WriteAsync(body);
+                    return;
+                }
+
+                if (!string.IsNullOrEmpty(instance.CustomIngressJson))
+                {
+                    await context.Response.WriteAsync(instance.CustomIngressJson);
                     return;
                 }
 

@@ -180,7 +180,12 @@ export interface VelaApiClient {
   upsertCertManagerCertificate(
     ns: string,
     req: UpsertCertManagerCertificateRequest
-  ): Promise<{ certificate: CertManagerCertificate; ingressAttached: boolean }>;
+  ): Promise<{
+    certificate: CertManagerCertificate;
+    ingressAttached: boolean;
+    addedRuleHosts?: string[];
+    preservedRuleHosts?: string[];
+  }>;
 }
 
 const podsStore = [...MOCK_PODS];
@@ -1336,7 +1341,12 @@ export const velaApi: VelaApiClient = {
 
   async upsertCertManagerCertificate(ns, req) {
     if (!isMockMode()) {
-      return apiFetch<{ certificate: CertManagerCertificate; ingressAttached: boolean }>(
+      return apiFetch<{
+        certificate: CertManagerCertificate;
+        ingressAttached: boolean;
+        addedRuleHosts?: string[];
+        preservedRuleHosts?: string[];
+      }>(
         `/api/v1/namespaces/${encodeURIComponent(ns)}/cert-manager/certificates`,
         {
           method: "POST",
@@ -1361,6 +1371,11 @@ export const velaApi: VelaApiClient = {
     const idx = certManagerCertsStore.findIndex((c) => c.name === req.name && c.namespace === ns);
     if (idx >= 0) certManagerCertsStore[idx] = cert;
     else certManagerCertsStore.unshift(cert);
-    return { certificate: cert, ingressAttached: Boolean(req.attachIngressName) };
+    return {
+      certificate: cert,
+      ingressAttached: Boolean(req.attachIngressName),
+      addedRuleHosts: req.addMissingRules ? req.dnsNames : [],
+      preservedRuleHosts: []
+    };
   }
 };

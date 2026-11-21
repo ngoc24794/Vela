@@ -199,4 +199,11 @@ public sealed record UpsertCertManagerCertificateRequest(
     string IssuerName,
     string IssuerKind,
     IReadOnlyList<string> DnsNames,
-    string? AttachIngressName = null);
+    string? AttachIngressName = null,
+    string? IngressResourceVersion = null,
+    bool ReassignConflictingTlsHosts = false,
+    bool AddMissingRules = false,
+    string? BackendServiceName = null,
+    string? BackendServicePort = null,
+    string? RulePath = null,
+    string? RulePathType = null);

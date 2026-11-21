@@ -207,6 +207,7 @@ export interface IngressItem {
   ns: string;
   className: string;
   tlsSecret: string;
+  tlsEntries?: { secretName: string; hosts: string[] }[];
   address: string;
   age: string;
   createdAt?: string;
@@ -310,6 +311,13 @@ export interface UpsertCertManagerCertificateRequest {
   issuerKind: "ClusterIssuer" | "Issuer" | string;
   dnsNames: string[];
   attachIngressName?: string | null;
+  ingressResourceVersion?: string | null;
+  reassignConflictingTlsHosts?: boolean;
+  addMissingRules?: boolean;
+  backendServiceName?: string | null;
+  backendServicePort?: string | null;
+  rulePath?: string | null;
+  rulePathType?: string | null;
 }
 
 export interface SecretUpsertOptions {

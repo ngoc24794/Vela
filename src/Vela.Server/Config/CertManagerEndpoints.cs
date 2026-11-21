@@ -147,6 +147,16 @@ public static class CertManagerEndpoints
         var user = httpContext.GetRequiredVelaUser();
         using var client = k8sFactory.CreateForUser(user);
 
+        V1Ingress? targetIngress = null;
+        var addedRuleHosts = new List<string>();
+        var preservedRuleHosts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(request.AttachIngressName))
+        {
+            targetIngress = await client.NetworkingV1.ReadNamespacedIngressAsync(
+                request.AttachIngressName, ns, cancellationToken: ct);
+            (addedRuleHosts, preservedRuleHosts) = PrepareIngressAttachment(targetIngress, request, dnsNames);
+        }
+
         string? existingRv = null;
         try
         {
@@ -199,36 +209,10 @@ public static class CertManagerEndpoints
                 body, CertManagerGroup, V1, ns, "certificates", request.Name, cancellationToken: ct);
 
         var ingressAttached = false;
-        if (!string.IsNullOrWhiteSpace(request.AttachIngressName))
+        if (targetIngress is not null && !string.IsNullOrWhiteSpace(request.AttachIngressName))
         {
-            var ing = await client.NetworkingV1.ReadNamespacedIngressAsync(
-                request.AttachIngressName, ns, cancellationToken: ct);
-            ing.Metadata ??= new V1ObjectMeta();
-            ing.Metadata.Annotations ??= new Dictionary<string, string>(StringComparer.Ordinal);
-            var annotationKey = string.Equals(request.IssuerKind, "ClusterIssuer", StringComparison.Ordinal)
-                ? "cert-manager.io/cluster-issuer"
-                : "cert-manager.io/issuer";
-            ing.Metadata.Annotations[annotationKey] = request.IssuerName;
-
-            ing.Spec ??= new V1IngressSpec();
-            ing.Spec.Tls ??= new List<V1IngressTLS>();
-            var existingTls = ing.Spec.Tls.FirstOrDefault(t =>
-                string.Equals(t.SecretName, request.SecretName, StringComparison.Ordinal));
-            if (existingTls is not null)
-            {
-                existingTls.Hosts = dnsNames.ToList();
-            }
-            else
-            {
-                ing.Spec.Tls.Add(new V1IngressTLS
-                {
-                    SecretName = request.SecretName,
-                    Hosts = dnsNames.ToList()
-                });
-            }
-
             await client.NetworkingV1.ReplaceNamespacedIngressAsync(
-                ing, request.AttachIngressName, ns, cancellationToken: ct);
+                targetIngress, request.AttachIngressName, ns, cancellationToken: ct);
             ingressAttached = true;
         }
 
@@ -242,14 +226,230 @@ public static class CertManagerEndpoints
                 issuerKind = request.IssuerKind,
                 dnsNames,
                 attachIngressName = request.AttachIngressName,
-                ingressAttached
+                ingressAttached,
+                addedRuleHosts,
+                preservedRuleHosts
             },
             "success", StatusCodes.Status200OK, null,
             httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
 
         var savedEl = JsonSerializer.SerializeToElement(savedObj);
         var dto = ParseCertificateElement(savedEl, new Dictionary<(string Ns, string Dns), string>());
-        return Results.Ok(new { certificate = dto, ingressAttached });
+        return Results.Ok(new { certificate = dto, ingressAttached, addedRuleHosts, preservedRuleHosts });
+    }
+
+    private static (List<string> AddedRuleHosts, List<string> PreservedRuleHosts) PrepareIngressAttachment(
+        V1Ingress ing,
+        UpsertCertManagerCertificateRequest request,
+        string[] dnsNames)
+    {
+        // 1. Optimistic concurrency check against live Ingress resourceVersion
+        if (!string.IsNullOrWhiteSpace(request.IngressResourceVersion) &&
+            !string.Equals(request.IngressResourceVersion, ing.Metadata?.ResourceVersion, StringComparison.Ordinal))
+        {
+            throw new VelaException(
+                StatusCodes.Status409Conflict,
+                "K8S_CONFLICT",
+                "Ingress was modified concurrently. Reload and review changes before applying.");
+        }
+
+        ing.Metadata ??= new V1ObjectMeta();
+        ing.Metadata.Annotations ??= new Dictionary<string, string>(StringComparer.Ordinal);
+        ing.Spec ??= new V1IngressSpec();
+        ing.Spec.Tls ??= new List<V1IngressTLS>();
+        ing.Spec.Rules ??= new List<V1IngressRule>();
+
+        var dnsSet = new HashSet<string>(dnsNames, StringComparer.OrdinalIgnoreCase);
+
+        // 2. Check for TLS host conflicts on OTHER spec.tls entries
+        var conflicts = new List<(string Host, string SecretName)>();
+        foreach (var tls in ing.Spec.Tls)
+        {
+            if (string.Equals(tls.SecretName, request.SecretName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var otherSecret = string.IsNullOrWhiteSpace(tls.SecretName) ? "<unnamed>" : tls.SecretName;
+            foreach (var host in tls.Hosts ?? [])
+            {
+                if (dnsSet.Contains(host))
+                {
+                    conflicts.Add((host, otherSecret));
+                }
+            }
+        }
+
+        if (conflicts.Count > 0 && !request.ReassignConflictingTlsHosts)
+        {
+            var detail = string.Join(", ", conflicts.Select(c => $"{c.Host} (currently using {c.SecretName})"));
+            throw new VelaException(
+                StatusCodes.Status409Conflict,
+                "INGRESS_TLS_HOST_CONFLICT",
+                $"One or more DNS names already belong to another TLS secret on this Ingress: {detail}.");
+        }
+
+        // 3. Partition dnsNames against existing spec.rules (additive only; validate backend BEFORE mutating)
+        var existingRuleHosts = new HashSet<string>(
+            ing.Spec.Rules
+                .Select(r => r.Host)
+                .Where(h => !string.IsNullOrWhiteSpace(h))!,
+            StringComparer.OrdinalIgnoreCase);
+
+        var preservedRuleHosts = new List<string>();
+        var missingRuleHosts = new List<string>();
+        foreach (var dns in dnsNames)
+        {
+            if (existingRuleHosts.Contains(dns))
+            {
+                preservedRuleHosts.Add(dns);
+            }
+            else
+            {
+                missingRuleHosts.Add(dns);
+            }
+        }
+
+        V1ServiceBackendPort? backendPort = null;
+        string? backendServiceName = null;
+        string? rulePath = null;
+        string? rulePathType = null;
+        if (request.AddMissingRules && missingRuleHosts.Count > 0)
+        {
+            if (string.IsNullOrWhiteSpace(request.BackendServiceName) ||
+                string.IsNullOrWhiteSpace(request.BackendServicePort))
+            {
+                throw new VelaException(
+                    StatusCodes.Status422UnprocessableEntity,
+                    "INVALID_INGRESS_BACKEND",
+                    "BackendServiceName and BackendServicePort are required when AddMissingRules is true.");
+            }
+
+            backendServiceName = request.BackendServiceName.Trim();
+            var portStr = request.BackendServicePort.Trim();
+            if (int.TryParse(portStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var portNum))
+            {
+                if (portNum is < 1 or > 65535)
+                {
+                    throw new VelaException(
+                        StatusCodes.Status422UnprocessableEntity,
+                        "INVALID_INGRESS_BACKEND",
+                        $"BackendServicePort '{portStr}' must be between 1 and 65535.");
+                }
+
+                backendPort = new V1ServiceBackendPort { Number = portNum };
+            }
+            else
+            {
+                backendPort = new V1ServiceBackendPort { Name = portStr };
+            }
+
+            rulePath = string.IsNullOrWhiteSpace(request.RulePath) ? "/" : request.RulePath.Trim();
+            if (!rulePath.StartsWith('/'))
+            {
+                throw new VelaException(
+                    StatusCodes.Status422UnprocessableEntity,
+                    "INVALID_INGRESS_BACKEND",
+                    $"RulePath '{rulePath}' must start with '/'.");
+            }
+
+            rulePathType = string.IsNullOrWhiteSpace(request.RulePathType) ? "Prefix" : request.RulePathType.Trim();
+            if (!string.Equals(rulePathType, "Prefix", StringComparison.Ordinal) &&
+                !string.Equals(rulePathType, "Exact", StringComparison.Ordinal) &&
+                !string.Equals(rulePathType, "ImplementationSpecific", StringComparison.Ordinal))
+            {
+                throw new VelaException(
+                    StatusCodes.Status422UnprocessableEntity,
+                    "INVALID_INGRESS_BACKEND",
+                    $"RulePathType '{rulePathType}' must be 'Prefix', 'Exact', or 'ImplementationSpecific'.");
+            }
+        }
+
+        // All pre-validation passed — now apply safe, non-destructive mutations in memory.
+        var annotationKey = string.Equals(request.IssuerKind, "ClusterIssuer", StringComparison.Ordinal)
+            ? "cert-manager.io/cluster-issuer"
+            : "cert-manager.io/issuer";
+        ing.Metadata.Annotations[annotationKey] = request.IssuerName;
+
+        if (conflicts.Count > 0 && request.ReassignConflictingTlsHosts)
+        {
+            foreach (var tls in ing.Spec.Tls.ToList())
+            {
+                if (string.Equals(tls.SecretName, request.SecretName, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (tls.Hosts is not null)
+                {
+                    tls.Hosts = tls.Hosts.Where(h => !dnsSet.Contains(h)).ToList();
+                }
+
+                if (tls.Hosts is null || tls.Hosts.Count == 0)
+                {
+                    ing.Spec.Tls.Remove(tls);
+                }
+            }
+        }
+
+        var existingTls = ing.Spec.Tls.FirstOrDefault(t =>
+            string.Equals(t.SecretName, request.SecretName, StringComparison.Ordinal));
+        if (existingTls is not null)
+        {
+            var mergedHosts = new List<string>(existingTls.Hosts ?? []);
+            var seenHosts = new HashSet<string>(mergedHosts, StringComparer.OrdinalIgnoreCase);
+            foreach (var dns in dnsNames)
+            {
+                if (seenHosts.Add(dns))
+                {
+                    mergedHosts.Add(dns);
+                }
+            }
+
+            existingTls.Hosts = mergedHosts;
+        }
+        else
+        {
+            ing.Spec.Tls.Add(new V1IngressTLS
+            {
+                SecretName = request.SecretName,
+                Hosts = dnsNames.ToList()
+            });
+        }
+
+        var addedRuleHosts = new List<string>();
+        if (request.AddMissingRules && missingRuleHosts.Count > 0)
+        {
+            foreach (var host in missingRuleHosts)
+            {
+                ing.Spec.Rules.Add(new V1IngressRule
+                {
+                    Host = host,
+                    Http = new V1HTTPIngressRuleValue
+                    {
+                        Paths =
+                        [
+                            new V1HTTPIngressPath
+                            {
+                                Path = rulePath!,
+                                PathType = rulePathType!,
+                                Backend = new V1IngressBackend
+                                {
+                                    Service = new V1IngressServiceBackend
+                                    {
+                                        Name = backendServiceName!,
+                                        Port = backendPort!
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                });
+                addedRuleHosts.Add(host);
+            }
+        }
+
+        return (addedRuleHosts, preservedRuleHosts);
     }
 
     private static async Task<Dictionary<(string Ns, string Dns), string>> TryLoadChallengeErrorsAsync(
