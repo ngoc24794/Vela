@@ -94,7 +94,7 @@ export function CrdsPage() {
         {
           key: "name",
           label: t("common.name"),
-          width: "24%",
+          width: "22%",
           sortKey: "name",
           render: (c) => (
             <button
@@ -106,7 +106,7 @@ export function CrdsPage() {
             </button>
           )
         },
-        { key: "group", label: t("crdPage.group"), width: "18%", sortKey: "group", render: (c) => <span className="mono text-[12px]">{c.group}</span> },
+        { key: "group", label: t("crdPage.group"), width: "16%", sortKey: "group", render: (c) => <span className="mono text-[12px]">{c.group}</span> },
         { key: "kind", label: t("crdPage.kind"), width: "13%", sortKey: "crdKind", render: (c) => <span className="mono font-semibold">{c.crdKind}</span> },
         { key: "scope", label: t("crdPage.scope"), width: "10%", render: (c) => <Badge tone="neu">{c.scope}</Badge> },
         { key: "version", label: t("crdPage.version"), width: "8%", render: (c) => <span className="mono">{c.storageVersion}</span> },
@@ -115,7 +115,7 @@ export function CrdsPage() {
         {
           key: "actions",
           label: "Actions",
-          width: "12%",
+          width: "16%",
           render: (c) => (
             <Button
               size="sm"
