@@ -54,6 +54,7 @@ export const vi = {
   clusterroles: "ClusterRole",
   clusterrolebindings: "ClusterRoleBinding",
   priorityclasses: "PriorityClass",
+  leases: "Lease",
   crds: "CustomResourceDefinition",
   auditLog: "Nhật ký kiểm toán",
   usersAdmin: "Quản lý người dùng",
@@ -489,5 +490,51 @@ export const vi = {
     subsets: "Subsets",
     endpoints: "Endpoints",
     target: "Đích"
+  },
+  policy: {
+    target: "Đích",
+    replicas: "Bản sao",
+    metrics: "Chỉ số",
+    minAvailable: "Tối thiểu khả dụng",
+    maxUnavailable: "Tối đa gián đoạn",
+    healthy: "Khỏe mạnh",
+    allowedDisruptions: "Gián đoạn cho phép",
+    hardVsUsed: "Giới hạn / Đã dùng",
+    limits: "Giới hạn"
+  },
+  rbac: {
+    secrets: "Secret",
+    imagePullSecrets: "ImagePullSecret",
+    rules: "Quy tắc (Rules)",
+    apiGroups: "API Group",
+    resources: "Tài nguyên",
+    verbs: "Hành động (Verbs)",
+    roleRef: "Role tham chiếu",
+    subjects: "Đối tượng (Subjects)"
+  },
+  clusterExt: {
+    value: "Giá trị",
+    globalDefault: "Mặc định toàn cụm",
+    preemptionPolicy: "Chính sách Preemption",
+    description: "Mô tả",
+    holderIdentity: "Bên giữ Lease",
+    leaseDuration: "Thời hạn (giây)",
+    renewTime: "Gia hạn lúc"
+  },
+  crdPage: {
+    group: "Nhóm (Group)",
+    scope: "Phạm vi (Scope)",
+    kind: "Kind",
+    plural: "Tên số nhiều (Plural)",
+    shortNames: "Tên viết tắt",
+    version: "Phiên bản",
+    established: "Đã thiết lập",
+    browseInstances: "Xem danh sách đối tượng",
+    versions: "Các phiên bản",
+    printerColumns: "Cột hiển thị",
+    createCrYaml: "+ Tạo CR YAML",
+    createCrTitle: "Tạo Custom Resource từ YAML",
+    spec: "Đặc tả (Spec)",
+    status: "Trạng thái (Status)"
   }
 };

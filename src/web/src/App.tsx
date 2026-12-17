@@ -40,6 +40,40 @@ import {
   StorageClassesPage
 } from "@/pages/StoragePages";
 import { ConfigDetailPage, ConfigMapsPage, SecretsPage } from "@/pages/ConfigPages";
+import {
+  HpaDetailPage,
+  HpasPage,
+  LimitRangeDetailPage,
+  LimitRangesPage,
+  PdbDetailPage,
+  PdbsPage,
+  ResourceQuotaDetailPage,
+  ResourceQuotasPage
+} from "@/pages/PolicyScalingPage";
+import {
+  ClusterRoleBindingDetailPage,
+  ClusterRoleBindingsPage,
+  ClusterRoleDetailPage,
+  ClusterRolesPage,
+  RoleBindingDetailPage,
+  RoleBindingsPage,
+  RoleDetailPage,
+  RolesPage,
+  ServiceAccountDetailPage,
+  ServiceAccountsPage
+} from "@/pages/RbacPages";
+import {
+  LeaseDetailPage,
+  LeasesPage,
+  PriorityClassDetailPage,
+  PriorityClassesPage
+} from "@/pages/ClusterExtPages";
+import {
+  CrdDetailPage,
+  CrdsPage,
+  CustomResourceDetailPage,
+  CustomResourcesPage
+} from "@/pages/CrdPages";
 import { AuditPage, UsersPage } from "@/pages/GovernancePages";
 import { ComponentsPage } from "@/pages/ComponentsPage";
 
@@ -165,6 +199,40 @@ export function App() {
                 <Route path="/secrets" element={<SecretsPage />} />
                 <Route path="/secrets/:ns/:name" element={<ConfigDetailPage isSecret />} />
                 <Route path="/secrets/:name" element={<ConfigDetailPage isSecret />} />
+                <Route path="/hpas" element={<HpasPage />} />
+                <Route path="/hpas/:ns/:name" element={<HpaDetailPage />} />
+                <Route path="/hpas/:name" element={<HpaDetailPage />} />
+                <Route path="/pdbs" element={<PdbsPage />} />
+                <Route path="/pdbs/:ns/:name" element={<PdbDetailPage />} />
+                <Route path="/pdbs/:name" element={<PdbDetailPage />} />
+                <Route path="/resourcequotas" element={<ResourceQuotasPage />} />
+                <Route path="/resourcequotas/:ns/:name" element={<ResourceQuotaDetailPage />} />
+                <Route path="/resourcequotas/:name" element={<ResourceQuotaDetailPage />} />
+                <Route path="/limitranges" element={<LimitRangesPage />} />
+                <Route path="/limitranges/:ns/:name" element={<LimitRangeDetailPage />} />
+                <Route path="/limitranges/:name" element={<LimitRangeDetailPage />} />
+                <Route path="/serviceaccounts" element={<ServiceAccountsPage />} />
+                <Route path="/serviceaccounts/:ns/:name" element={<ServiceAccountDetailPage />} />
+                <Route path="/serviceaccounts/:name" element={<ServiceAccountDetailPage />} />
+                <Route path="/roles" element={<RolesPage />} />
+                <Route path="/roles/:ns/:name" element={<RoleDetailPage />} />
+                <Route path="/roles/:name" element={<RoleDetailPage />} />
+                <Route path="/rolebindings" element={<RoleBindingsPage />} />
+                <Route path="/rolebindings/:ns/:name" element={<RoleBindingDetailPage />} />
+                <Route path="/rolebindings/:name" element={<RoleBindingDetailPage />} />
+                <Route path="/clusterroles" element={<ClusterRolesPage />} />
+                <Route path="/clusterroles/:name" element={<ClusterRoleDetailPage />} />
+                <Route path="/clusterrolebindings" element={<ClusterRoleBindingsPage />} />
+                <Route path="/clusterrolebindings/:name" element={<ClusterRoleBindingDetailPage />} />
+                <Route path="/priorityclasses" element={<PriorityClassesPage />} />
+                <Route path="/priorityclasses/:name" element={<PriorityClassDetailPage />} />
+                <Route path="/leases" element={<LeasesPage />} />
+                <Route path="/leases/:ns/:name" element={<LeaseDetailPage />} />
+                <Route path="/leases/:name" element={<LeaseDetailPage />} />
+                <Route path="/crds" element={<CrdsPage />} />
+                <Route path="/crds/:name" element={<CrdDetailPage />} />
+                <Route path="/crds/:group/:version/:plural" element={<CustomResourcesPage />} />
+                <Route path="/crds/:group/:version/:plural/:name" element={<CustomResourceDetailPage />} />
                 <Route path="/audit" element={<AuditPage />} />
                 <Route path="/users" element={<UsersPage />} />
                 {isMockMode() && <Route path="/components" element={<ComponentsPage />} />}

@@ -54,6 +54,7 @@ export const en = {
   clusterroles: "ClusterRoles",
   clusterrolebindings: "ClusterRoleBindings",
   priorityclasses: "PriorityClasses",
+  leases: "Leases",
   crds: "CustomResourceDefinitions",
   auditLog: "Audit Log",
   usersAdmin: "User Management",
@@ -489,5 +490,51 @@ export const en = {
     subsets: "Subsets",
     endpoints: "Endpoints",
     target: "Target"
+  },
+  policy: {
+    target: "Target",
+    replicas: "Replicas",
+    metrics: "Metrics",
+    minAvailable: "Min Available",
+    maxUnavailable: "Max Unavailable",
+    healthy: "Healthy",
+    allowedDisruptions: "Allowed Disruptions",
+    hardVsUsed: "Hard vs Used",
+    limits: "Limits"
+  },
+  rbac: {
+    secrets: "Secrets",
+    imagePullSecrets: "ImagePullSecrets",
+    rules: "Rules",
+    apiGroups: "API Groups",
+    resources: "Resources",
+    verbs: "Verbs",
+    roleRef: "Role Ref",
+    subjects: "Subjects"
+  },
+  clusterExt: {
+    value: "Value",
+    globalDefault: "Global Default",
+    preemptionPolicy: "Preemption Policy",
+    description: "Description",
+    holderIdentity: "Holder Identity",
+    leaseDuration: "Duration (s)",
+    renewTime: "Renew Time"
+  },
+  crdPage: {
+    group: "Group",
+    scope: "Scope",
+    kind: "Kind",
+    plural: "Plural",
+    shortNames: "Short Names",
+    version: "Version",
+    established: "Established",
+    browseInstances: "Browse Instances",
+    versions: "Versions",
+    printerColumns: "Printer Columns",
+    createCrYaml: "+ Create CR YAML",
+    createCrTitle: "Create Custom Resource from YAML",
+    spec: "Spec",
+    status: "Status"
   }
 };

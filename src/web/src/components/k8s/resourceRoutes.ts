@@ -52,6 +52,8 @@ export const RESOURCE_NAV_ITEMS: ResourceNavItem[] = [
   { id: "nodes", labelKey: "nodes", to: "/nodes", kind: "Node", plural: "nodes", scope: "cluster", group: "cluster", aliases: ["no", "node", "nodes"], implemented: true },
   { id: "namespaces", labelKey: "namespaces", to: "/namespaces", kind: "Namespace", plural: "namespaces", scope: "cluster", group: "cluster", aliases: ["ns", "namespace", "namespaces"], implemented: true },
   { id: "events", labelKey: "events", to: "/events", kind: "Event", plural: "events", scope: "namespace", group: "cluster", aliases: ["ev", "event", "events"], implemented: true },
+  { id: "priorityclasses", labelKey: "priorityclasses", to: "/priorityclasses", kind: "PriorityClass", plural: "priorityclasses", scope: "cluster", group: "cluster", aliases: ["pc", "priorityclass", "priorityclasses"], implemented: true },
+  { id: "leases", labelKey: "leases", to: "/leases", kind: "Lease", plural: "leases", scope: "namespace", group: "cluster", aliases: ["lease", "leases"], implemented: true },
 
   // Workloads
   { id: "deployments", labelKey: "deployments", to: "/deployments", kind: "Deployment", plural: "deployments", scope: "namespace", group: "workloads", aliases: ["deploy", "deployment", "deployments"], implemented: true },
@@ -78,20 +80,20 @@ export const RESOURCE_NAV_ITEMS: ResourceNavItem[] = [
   { id: "storageclasses", labelKey: "storageclasses", to: "/storageclasses", kind: "StorageClass", plural: "storageclasses", scope: "cluster", group: "configStorage", aliases: ["sc", "storageclass", "storageclasses"], implemented: true },
 
   // Policy & Scaling
-  { id: "hpas", labelKey: "hpas", to: "/hpas", kind: "HorizontalPodAutoscaler", plural: "horizontalpodautoscalers", scope: "namespace", group: "policyScaling", aliases: ["hpa", "horizontalpodautoscaler"], implemented: false },
-  { id: "pdbs", labelKey: "pdbs", to: "/pdbs", kind: "PodDisruptionBudget", plural: "poddisruptionbudgets", scope: "namespace", group: "policyScaling", aliases: ["pdb", "poddisruptionbudget"], implemented: false },
-  { id: "resourcequotas", labelKey: "resourcequotas", to: "/resourcequotas", kind: "ResourceQuota", plural: "resourcequotas", scope: "namespace", group: "policyScaling", aliases: ["quota", "resourcequota"], implemented: false },
-  { id: "limitranges", labelKey: "limitranges", to: "/limitranges", kind: "LimitRange", plural: "limitranges", scope: "namespace", group: "policyScaling", aliases: ["limits", "limitrange"], implemented: false },
+  { id: "hpas", labelKey: "hpas", to: "/hpas", kind: "HorizontalPodAutoscaler", plural: "horizontalpodautoscalers", scope: "namespace", group: "policyScaling", aliases: ["hpa", "horizontalpodautoscaler"], implemented: true },
+  { id: "pdbs", labelKey: "pdbs", to: "/pdbs", kind: "PodDisruptionBudget", plural: "poddisruptionbudgets", scope: "namespace", group: "policyScaling", aliases: ["pdb", "poddisruptionbudget"], implemented: true },
+  { id: "resourcequotas", labelKey: "resourcequotas", to: "/resourcequotas", kind: "ResourceQuota", plural: "resourcequotas", scope: "namespace", group: "policyScaling", aliases: ["quota", "resourcequota"], implemented: true },
+  { id: "limitranges", labelKey: "limitranges", to: "/limitranges", kind: "LimitRange", plural: "limitranges", scope: "namespace", group: "policyScaling", aliases: ["limits", "limitrange"], implemented: true },
 
   // Access Control (RBAC)
-  { id: "serviceaccounts", labelKey: "serviceaccounts", to: "/serviceaccounts", kind: "ServiceAccount", plural: "serviceaccounts", scope: "namespace", group: "accessControl", aliases: ["sa", "serviceaccount", "serviceaccounts"], implemented: false },
-  { id: "roles", labelKey: "roles", to: "/roles", kind: "Role", plural: "roles", scope: "namespace", group: "accessControl", aliases: ["role", "roles"], implemented: false },
-  { id: "rolebindings", labelKey: "rolebindings", to: "/rolebindings", kind: "RoleBinding", plural: "rolebindings", scope: "namespace", group: "accessControl", aliases: ["rb", "rolebinding", "rolebindings"], implemented: false },
-  { id: "clusterroles", labelKey: "clusterroles", to: "/clusterroles", kind: "ClusterRole", plural: "clusterroles", scope: "cluster", group: "accessControl", aliases: ["cr", "clusterrole", "clusterroles"], implemented: false },
-  { id: "clusterrolebindings", labelKey: "clusterrolebindings", to: "/clusterrolebindings", kind: "ClusterRoleBinding", plural: "clusterrolebindings", scope: "cluster", group: "accessControl", aliases: ["crb", "clusterrolebinding", "clusterrolebindings"], implemented: false },
+  { id: "serviceaccounts", labelKey: "serviceaccounts", to: "/serviceaccounts", kind: "ServiceAccount", plural: "serviceaccounts", scope: "namespace", group: "accessControl", aliases: ["sa", "serviceaccount", "serviceaccounts"], implemented: true },
+  { id: "roles", labelKey: "roles", to: "/roles", kind: "Role", plural: "roles", scope: "namespace", group: "accessControl", aliases: ["role", "roles"], implemented: true },
+  { id: "rolebindings", labelKey: "rolebindings", to: "/rolebindings", kind: "RoleBinding", plural: "rolebindings", scope: "namespace", group: "accessControl", aliases: ["rb", "rolebinding", "rolebindings"], implemented: true },
+  { id: "clusterroles", labelKey: "clusterroles", to: "/clusterroles", kind: "ClusterRole", plural: "clusterroles", scope: "cluster", group: "accessControl", aliases: ["cr", "clusterrole", "clusterroles"], implemented: true },
+  { id: "clusterrolebindings", labelKey: "clusterrolebindings", to: "/clusterrolebindings", kind: "ClusterRoleBinding", plural: "clusterrolebindings", scope: "cluster", group: "accessControl", aliases: ["crb", "clusterrolebinding", "clusterrolebindings"], implemented: true },
 
   // Custom Resources
-  { id: "crds", labelKey: "crds", to: "/crds", kind: "CustomResourceDefinition", plural: "crds", scope: "cluster", group: "customResources", aliases: ["crd", "crds", "customresourcedefinition"], implemented: false },
+  { id: "crds", labelKey: "crds", to: "/crds", kind: "CustomResourceDefinition", plural: "crds", scope: "cluster", group: "customResources", aliases: ["crd", "crds", "customresourcedefinition"], implemented: true },
 
   // Governance
   { id: "audit", labelKey: "auditLog", to: "/audit", scope: "cluster", group: "governance", aliases: ["audit", "log"], implemented: true },
@@ -129,6 +131,7 @@ const KIND_ROUTE_MAP: Record<string, { basePath: string; clusterScoped: boolean 
   clusterrole: { basePath: "/clusterroles", clusterScoped: true },
   clusterrolebinding: { basePath: "/clusterrolebindings", clusterScoped: true },
   priorityclass: { basePath: "/priorityclasses", clusterScoped: true },
+  lease: { basePath: "/leases", clusterScoped: false },
   customresourcedefinition: { basePath: "/crds", clusterScoped: true }
 };
 

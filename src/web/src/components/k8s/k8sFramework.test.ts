@@ -25,7 +25,6 @@ describe("resourceRoutes", () => {
   });
 
   it("returns null for unimplemented or unknown kinds", () => {
-    expect(resolveResourceRoute("HorizontalPodAutoscaler", "hpa-1", "prod")).toBeNull();
     expect(resolveResourceRoute("UnknownKind", "x", "default")).toBeNull();
     expect(resolveResourceRoute("Pod", "")).toBeNull();
   });
