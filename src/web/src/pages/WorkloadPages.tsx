@@ -6,6 +6,7 @@ import { isMockMode, velaApi } from "@/api/client";
 import { mapDeploymentDto, mapPodDto } from "@/api/k8sMappers";
 import { useWatchResource } from "@/api/useWatchResource";
 import { useAppStore } from "@/store/useAppStore";
+import { ResourceLink } from "@/components/k8s";
 import { Badge, Chip, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Checkbox, Radio } from "@/components/ui/Checkbox";
@@ -928,12 +929,21 @@ export function PodDetailPage() {
                 <h3 className="font-bold mb-2">Owner-Reference Tree</h3>
                 <div className="flex items-center gap-2 flex-wrap">
                   {pod.ownerChain.length > 0 ? (
-                    pod.ownerChain.map((o, i) => (
-                      <React.Fragment key={o}>
-                        {i > 0 && <span>→</span>}
-                        <Badge tone={i === pod.ownerChain.length - 1 ? "ok" : "neu"}>{o}</Badge>
-                      </React.Fragment>
-                    ))
+                    pod.ownerChain.map((o, i) => {
+                      const slashIdx = o.indexOf("/");
+                      const oKind = slashIdx > 0 ? o.slice(0, slashIdx) : "";
+                      const oName = slashIdx > 0 ? o.slice(slashIdx + 1) : o;
+                      return (
+                        <React.Fragment key={o}>
+                          {i > 0 && <span>→</span>}
+                          {oKind && oKind.toLowerCase() !== "pod" ? (
+                            <ResourceLink kind={oKind} name={oName} namespace={pod.ns} showKindPrefix />
+                          ) : (
+                            <Badge tone={i === pod.ownerChain.length - 1 ? "ok" : "neu"}>{o}</Badge>
+                          )}
+                        </React.Fragment>
+                      );
+                    })
                   ) : (
                     <Badge tone="neu">Standalone Pod</Badge>
                   )}

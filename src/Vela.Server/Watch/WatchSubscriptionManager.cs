@@ -6,7 +6,11 @@ using k8s.Autorest;
 using k8s.Models;
 using Microsoft.AspNetCore.SignalR;
 using Vela.Server.Auth;
+using Vela.Server.Config;
 using Vela.Server.Kubernetes;
+using Vela.Server.Kubernetes.Networking;
+using Vela.Server.Kubernetes.Storage;
+using Vela.Server.Kubernetes.Workloads;
 
 namespace Vela.Server.Watch;
 
@@ -14,11 +18,6 @@ public sealed class WatchSubscriptionManager : IDisposable
 {
     public const int MaxSubscriptionsPerConnection = 10;
     public const int MaxSubscriptionsPerUser = 25;
-
-    private static readonly HashSet<string> SupportedKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Namespace", "Node", "Pod", "Deployment", "Service", "Ingress", "Event"
-    };
 
     private readonly IKubernetesClientFactory _k8sFactory;
     private readonly IHubContext<WatchHub> _hubContext;
@@ -46,8 +45,12 @@ public sealed class WatchSubscriptionManager : IDisposable
         string? resourceVersion,
         string? labelSelector)
     {
-        var canonicalKind = SupportedKinds.FirstOrDefault(k => string.Equals(k, kind?.Trim(), StringComparison.OrdinalIgnoreCase))
-            ?? throw new HubException($"UNSUPPORTED_KIND: Kind '{kind}' is not supported for watch.");
+        if (!KubernetesResourceRegistry.TryGetByKind(kind, out var descriptor) || !descriptor.WatchSupported)
+        {
+            throw new HubException($"UNSUPPORTED_KIND: Kind '{kind}' is not supported for watch.");
+        }
+
+        var canonicalKind = descriptor.Kind;
 
         var ns = string.IsNullOrWhiteSpace(@namespace) ? null : @namespace.Trim();
         var sel = string.IsNullOrWhiteSpace(labelSelector) ? null : labelSelector.Trim();
@@ -243,17 +246,12 @@ public sealed class WatchSubscriptionManager : IDisposable
         string? labelSelector,
         CancellationToken ct)
     {
-        var path = kind switch
+        if (!KubernetesResourceRegistry.TryGetByKind(kind, out var descriptor) || !descriptor.WatchSupported)
         {
-            "Namespace" => "/api/v1/namespaces",
-            "Node" => "/api/v1/nodes",
-            "Pod" => ns is null ? "/api/v1/pods" : $"/api/v1/namespaces/{Uri.EscapeDataString(ns)}/pods",
-            "Deployment" => ns is null ? "/apis/apps/v1/deployments" : $"/apis/apps/v1/namespaces/{Uri.EscapeDataString(ns)}/deployments",
-            "Service" => ns is null ? "/api/v1/services" : $"/api/v1/namespaces/{Uri.EscapeDataString(ns)}/services",
-            "Ingress" => ns is null ? "/apis/networking.k8s.io/v1/ingresses" : $"/apis/networking.k8s.io/v1/namespaces/{Uri.EscapeDataString(ns)}/ingresses",
-            "Event" => ns is null ? "/api/v1/events" : $"/api/v1/namespaces/{Uri.EscapeDataString(ns)}/events",
-            _ => throw new InvalidOperationException($"Unsupported watch kind: {kind}")
-        };
+            throw new InvalidOperationException($"Unsupported watch kind: {kind}");
+        }
+
+        var path = descriptor.BuildWatchPath(ns);
 
         var query = new List<string> { "watch=true", "allowWatchBookmarks=true" };
         if (!string.IsNullOrEmpty(resourceVersion))
@@ -306,7 +304,7 @@ public sealed class WatchSubscriptionManager : IDisposable
         }
     }
 
-    internal static object MapWatchObject(string kind, JsonElement rawObj)
+    public static object MapWatchObject(string kind, JsonElement rawObj)
     {
         var rawJson = rawObj.GetRawText();
         return kind switch
@@ -318,7 +316,67 @@ public sealed class WatchSubscriptionManager : IDisposable
             "Service" => KubernetesMappers.MapServiceSummary(KubernetesJson.Deserialize<V1Service>(rawJson)),
             "Ingress" => KubernetesMappers.MapIngressSummary(KubernetesJson.Deserialize<V1Ingress>(rawJson)),
             "Event" => KubernetesMappers.MapEvent(KubernetesJson.Deserialize<Corev1Event>(rawJson)),
-            _ => throw new InvalidOperationException($"Unsupported watch kind: {kind}")
+            "ConfigMap" => ConfigMapEndpoints.MapSummary(KubernetesJson.Deserialize<V1ConfigMap>(rawJson)),
+            // CRITICAL: Never leak Secret data/stringData over SignalR; project to masked summary only.
+            "Secret" => SecretEndpoints.MapSummary(KubernetesJson.Deserialize<V1Secret>(rawJson)),
+            "StatefulSet" => WorkloadMappers.MapStatefulSetSummary(KubernetesJson.Deserialize<V1StatefulSet>(rawJson)),
+            "DaemonSet" => WorkloadMappers.MapDaemonSetSummary(KubernetesJson.Deserialize<V1DaemonSet>(rawJson)),
+            "ReplicaSet" => WorkloadMappers.MapReplicaSetSummary(KubernetesJson.Deserialize<V1ReplicaSet>(rawJson)),
+            "Job" => WorkloadMappers.MapJobSummary(KubernetesJson.Deserialize<V1Job>(rawJson)),
+            "CronJob" => WorkloadMappers.MapCronJobSummary(KubernetesJson.Deserialize<V1CronJob>(rawJson)),
+            "NetworkPolicy" => NetworkingMappers.MapNetworkPolicySummary(KubernetesJson.Deserialize<V1NetworkPolicy>(rawJson)),
+            "IngressClass" => NetworkingMappers.MapIngressClassSummary(KubernetesJson.Deserialize<V1IngressClass>(rawJson)),
+            "Endpoints" => NetworkingMappers.MapEndpointsSummary(KubernetesJson.Deserialize<V1Endpoints>(rawJson)),
+            "EndpointSlice" => NetworkingMappers.MapEndpointSliceSummary(KubernetesJson.Deserialize<V1EndpointSlice>(rawJson)),
+            "PersistentVolumeClaim" => StorageMappers.MapPvcSummary(KubernetesJson.Deserialize<V1PersistentVolumeClaim>(rawJson)),
+            "PersistentVolume" => StorageMappers.MapPvSummary(KubernetesJson.Deserialize<V1PersistentVolume>(rawJson)),
+            "StorageClass" => StorageMappers.MapStorageClassSummary(KubernetesJson.Deserialize<V1StorageClass>(rawJson)),
+            _ => MapGenericWatchSummary(rawObj)
+        };
+    }
+
+    private static object MapGenericWatchSummary(JsonElement rawObj)
+    {
+        string name = string.Empty;
+        string? ns = null;
+        string? rv = null;
+        string? createdAt = null;
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        if (rawObj.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Object)
+        {
+            if (meta.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String)
+                name = n.GetString() ?? string.Empty;
+            if (meta.TryGetProperty("namespace", out var nsEl) && nsEl.ValueKind == JsonValueKind.String)
+                ns = nsEl.GetString();
+            if (meta.TryGetProperty("resourceVersion", out var rvEl) && rvEl.ValueKind == JsonValueKind.String)
+                rv = rvEl.GetString();
+            if (meta.TryGetProperty("creationTimestamp", out var ctEl) && ctEl.ValueKind == JsonValueKind.String)
+                createdAt = ctEl.GetString();
+            if (meta.TryGetProperty("labels", out var lblEl) && lblEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in lblEl.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        labels[prop.Name] = prop.Value.GetString() ?? string.Empty;
+                    }
+                }
+            }
+        }
+
+        JsonElement? status = rawObj.TryGetProperty("status", out var statusEl)
+            ? statusEl.Clone()
+            : null;
+
+        return new
+        {
+            name,
+            @namespace = ns,
+            labels,
+            createdAt,
+            resourceVersion = rv,
+            status
         };
     }
 

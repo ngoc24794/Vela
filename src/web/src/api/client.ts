@@ -43,7 +43,8 @@ import type {
   TlsInspectResponse,
   UpsertCertManagerCertificateRequest,
   UserItem,
-  YamlApplyResult
+  YamlApplyResult,
+  YamlCreateResult
 } from "./types";
 import {
   mapConfigMapDto,
@@ -60,6 +61,35 @@ import {
 } from "./k8sMappers";
 
 export const isMockMode = () => import.meta.env.VITE_USE_MOCK === "true";
+
+const CLUSTER_SCOPED_KINDS = new Set([
+  "node",
+  "namespace",
+  "persistentvolume",
+  "storageclass",
+  "ingressclass",
+  "clusterrole",
+  "clusterrolebinding",
+  "priorityclass",
+  "customresourcedefinition"
+]);
+
+const CONFIRM_DELETE_KINDS = new Set([
+  "secret",
+  "namespace",
+  "node",
+  "persistentvolume",
+  "persistentvolumeclaim",
+  "storageclass",
+  "clusterrole",
+  "clusterrolebinding",
+  "customresourcedefinition"
+]);
+
+function extractYamlField(yaml: string, pattern: RegExp): string | undefined {
+  const m = yaml.match(pattern);
+  return m?.[1]?.trim().replace(/^["']|["']$/g, "");
+}
 
 export function validateK8sGroup(k8sGroup: string): string | null {
   const trimmed = k8sGroup.trim();
@@ -161,6 +191,7 @@ export interface VelaApiClient {
     dryRun?: boolean,
     generation?: number
   ): Promise<YamlApplyResult>;
+  createResourceYaml(yaml: string, dryRun?: boolean): Promise<YamlCreateResult>;
   deleteResource(kind: string, name: string, namespace?: string): Promise<void>;
 
   getConfigMaps(params?: K8sListParams): Promise<K8sListResult<ConfigMapItem>>;
@@ -769,7 +800,7 @@ export const velaApi: VelaApiClient = {
 
   async getResourceYaml(kind, name, namespace) {
     if (!isMockMode()) {
-      const isClusterScoped = kind.toLowerCase() === "node" || kind.toLowerCase() === "namespace";
+      const isClusterScoped = CLUSTER_SCOPED_KINDS.has(kind.toLowerCase());
       const raw = await apiFetch<{ yaml?: string; resourceVersion?: string; generation?: number } | string>(
         `/api/v1/resources/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/yaml${buildQuery({
           namespace: !isClusterScoped && namespace && namespace !== "ALL" ? namespace : undefined
@@ -1025,7 +1056,7 @@ export const velaApi: VelaApiClient = {
 
   async applyResourceYaml(kind, name, namespace, yaml, resourceVersion, dryRun = false, generation) {
     if (!isMockMode()) {
-      const isClusterScoped = kind.toLowerCase() === "node" || kind.toLowerCase() === "namespace";
+      const isClusterScoped = CLUSTER_SCOPED_KINDS.has(kind.toLowerCase());
       const qs = buildQuery({
         namespace: !isClusterScoped && namespace && namespace !== "ALL" ? namespace : undefined
       });
@@ -1042,10 +1073,26 @@ export const velaApi: VelaApiClient = {
     return { yaml, resourceVersion: resourceVersion || "482911", generation, dryRun };
   },
 
+  async createResourceYaml(yaml, dryRun = false) {
+    if (!isMockMode()) {
+      return apiFetch<YamlCreateResult>("/api/v1/resources/yaml", {
+        method: "POST",
+        body: JSON.stringify({ yaml, dryRun })
+      });
+    }
+    const kind = extractYamlField(yaml, /^kind:\s*(.+)$/m) || "ConfigMap";
+    const name = extractYamlField(yaml, /^\s{2}name:\s*(.+)$/m) || "new-resource";
+    const namespace = CLUSTER_SCOPED_KINDS.has(kind.toLowerCase())
+      ? undefined
+      : extractYamlField(yaml, /^\s{2}namespace:\s*(.+)$/m) || "default";
+    return { kind, name, namespace, resourceVersion: "482912", dryRun, yaml };
+  },
+
   async deleteResource(kind, name, namespace) {
     if (!isMockMode()) {
-      const isClusterScoped = kind.toLowerCase() === "node" || kind.toLowerCase() === "namespace";
-      const needsConfirmBody = kind.toLowerCase() === "secret" || kind.toLowerCase() === "namespace";
+      const lower = kind.toLowerCase();
+      const isClusterScoped = CLUSTER_SCOPED_KINDS.has(lower);
+      const needsConfirmBody = CONFIRM_DELETE_KINDS.has(lower);
       await apiFetch<void>(
         `/api/v1/resources/${encodeURIComponent(kind)}/${encodeURIComponent(name)}${buildQuery({
           namespace: !isClusterScoped && namespace && namespace !== "ALL" ? namespace : undefined

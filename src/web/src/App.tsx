@@ -10,7 +10,16 @@ import { AppShell } from "@/components/layout/AppShell";
 import { ChangePasswordPage, LoginPage } from "@/pages/AuthPages";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { EventsPage, NodeDetailPage, NodesPage } from "@/pages/ClusterPages";
+import { NamespaceDetailPage, NamespacesPage } from "@/pages/NamespacesPage";
 import { DeploymentDetailPage, DeploymentsPage, PodDetailPage, PodsPage } from "@/pages/WorkloadPages";
+import {
+  DaemonSetDetailPage,
+  DaemonSetsPage,
+  ReplicaSetsPage,
+  StatefulSetDetailPage,
+  StatefulSetsPage
+} from "@/pages/WorkloadControllersPage";
+import { CronJobDetailPage, CronJobsPage, JobDetailPage, JobsPage } from "@/pages/JobsPages";
 import { IngressDetailPage, IngressesPage, ServiceDetailPage, ServicesPage } from "@/pages/NetworkPages";
 import { ConfigDetailPage, ConfigMapsPage, SecretsPage } from "@/pages/ConfigPages";
 import { AuditPage, UsersPage } from "@/pages/GovernancePages";
@@ -86,6 +95,8 @@ export function App() {
                 <Route path="/" element={<OverviewPage />} />
                 <Route path="/nodes" element={<NodesPage />} />
                 <Route path="/nodes/:name" element={<NodeDetailPage />} />
+                <Route path="/namespaces" element={<NamespacesPage />} />
+                <Route path="/namespaces/:name" element={<NamespaceDetailPage />} />
                 <Route path="/events" element={<EventsPage />} />
                 <Route path="/deployments" element={<DeploymentsPage />} />
                 <Route path="/deployments/:ns/:name" element={<DeploymentDetailPage />} />
@@ -93,6 +104,19 @@ export function App() {
                 <Route path="/pods" element={<PodsPage />} />
                 <Route path="/pods/:ns/:name" element={<PodDetailPage />} />
                 <Route path="/pods/:name" element={<PodDetailPage />} />
+                <Route path="/statefulsets" element={<StatefulSetsPage />} />
+                <Route path="/statefulsets/:ns/:name" element={<StatefulSetDetailPage />} />
+                <Route path="/statefulsets/:name" element={<StatefulSetDetailPage />} />
+                <Route path="/daemonsets" element={<DaemonSetsPage />} />
+                <Route path="/daemonsets/:ns/:name" element={<DaemonSetDetailPage />} />
+                <Route path="/daemonsets/:name" element={<DaemonSetDetailPage />} />
+                <Route path="/replicasets" element={<ReplicaSetsPage />} />
+                <Route path="/jobs" element={<JobsPage />} />
+                <Route path="/jobs/:ns/:name" element={<JobDetailPage />} />
+                <Route path="/jobs/:name" element={<JobDetailPage />} />
+                <Route path="/cronjobs" element={<CronJobsPage />} />
+                <Route path="/cronjobs/:ns/:name" element={<CronJobDetailPage />} />
+                <Route path="/cronjobs/:name" element={<CronJobDetailPage />} />
                 <Route path="/services" element={<ServicesPage />} />
                 <Route path="/services/:ns/:name" element={<ServiceDetailPage />} />
                 <Route path="/services/:name" element={<ServiceDetailPage />} />

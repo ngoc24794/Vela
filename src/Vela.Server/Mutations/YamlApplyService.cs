@@ -21,15 +21,12 @@ public sealed class YamlApplyService
 {
     public const int MaxYamlBytes = 1024 * 1024; // 1 MiB
 
-    private static readonly HashSet<string> SupportedKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Namespace", "Node", "Pod", "Deployment", "Service", "Ingress", "ConfigMap", "Secret"
-    };
-
-    private static readonly HashSet<string> ClusterScopedKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Namespace", "Node"
-    };
+    private sealed record ServerResourceSnapshot(
+        V1ObjectMeta? Metadata,
+        V1ServiceSpec? ServiceSpec,
+        string Yaml,
+        string? ResourceVersion,
+        long? Generation);
 
     private readonly IKubernetesClientFactory _k8sFactory;
     private readonly IAuditService _audit;
@@ -66,16 +63,14 @@ public sealed class YamlApplyService
                 $"YAML payload exceeds maximum allowed size of {MaxYamlBytes} bytes.");
         }
 
-        var canonicalRouteKind = SupportedKinds.FirstOrDefault(k =>
-            string.Equals(k, routeKind.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (canonicalRouteKind is null)
+        if (!KubernetesResourceRegistry.TryGetByKind(routeKind, out var descriptor) || !descriptor.YamlApplySupported)
         {
             throw new VelaException(StatusCodes.Status400BadRequest, "UNSUPPORTED_KIND",
                 $"Resource kind '{routeKind}' is not supported for YAML apply.");
         }
 
-        var isClusterScoped = ClusterScopedKinds.Contains(canonicalRouteKind);
-        var ns = isClusterScoped ? null : RequireNamespace(routeNamespace, canonicalRouteKind);
+        var canonicalRouteKind = descriptor.Kind;
+        var ns = descriptor.IsClusterScoped ? null : RequireNamespace(routeNamespace, canonicalRouteKind);
 
         var parsed = ParseAndValidateYaml(request.Yaml, canonicalRouteKind, routeName, ns);
 
@@ -84,43 +79,43 @@ public sealed class YamlApplyService
         var submittedGeneration = request.Generation ?? TryParseGeneration(parsed.Root);
 
         // Fetch current server object for resourceVersion precondition & conflict detection
-        var (serverObj, serverYaml, serverRv) = await ReadServerResourceAsync(client, canonicalRouteKind, ns, routeName, ct);
+        var snapshot = await ReadServerResourceAsync(client, descriptor, ns, routeName, ct);
 
         if (!string.IsNullOrWhiteSpace(request.ResourceVersion) &&
-            !string.Equals(request.ResourceVersion, serverRv, StringComparison.Ordinal))
+            !string.Equals(request.ResourceVersion, snapshot.ResourceVersion, StringComparison.Ordinal))
         {
-            if (IsStatusOnlyBump(parsed.Root, submittedGeneration, serverObj))
+            if (IsStatusOnlyBump(parsed.Root, submittedGeneration, snapshot.Metadata))
             {
-                SetMetadataResourceVersion(parsed.Root, serverRv);
+                SetMetadataResourceVersion(parsed.Root, snapshot.ResourceVersion);
             }
             else
             {
-                var conflictingFields = ComputeChangedTopLevelPaths(parsed.RootKeys, serverYaml);
+                var conflictingFields = ComputeChangedTopLevelPaths(parsed.RootKeys, snapshot.Yaml);
                 if (!request.DryRun)
                 {
                     await WriteAuditAsync(httpContext, user, canonicalRouteKind, ns, routeName,
-                        new { dryRun = false, byteCount, conflict = true, expectedRv = request.ResourceVersion, serverRv },
+                        new { dryRun = false, byteCount, conflict = true, expectedRv = request.ResourceVersion, serverRv = snapshot.ResourceVersion },
                         "error", StatusCodes.Status409Conflict, "ResourceVersion conflict.", ct);
                 }
 
                 return Results.Conflict(new YamlConflictDetails(
                     "K8S_CONFLICT",
                     $"Resource '{canonicalRouteKind}/{routeName}' was modified on the server. Reload and merge your changes.",
-                    serverRv,
-                    GetServerGeneration(serverObj),
-                    serverYaml,
+                    snapshot.ResourceVersion,
+                    snapshot.Generation,
+                    snapshot.Yaml,
                     conflictingFields));
             }
         }
 
-        var changedPaths = ComputeChangedTopLevelPaths(parsed.RootKeys, serverYaml);
+        var changedPaths = ComputeChangedTopLevelPaths(parsed.RootKeys, snapshot.Yaml);
         var dryRunParam = request.DryRun ? "All" : null;
-        var applyJson = BuildReplaceJsonPayload(parsed.Root, canonicalRouteKind, serverObj, serverRv);
+        var applyJson = BuildReplaceJsonPayload(parsed.Root, descriptor, snapshot);
 
         try
         {
             var applied = await ExecuteReplaceAsync(
-                client, canonicalRouteKind, ns, routeName, applyJson, dryRunParam, ct);
+                client, descriptor, ns, routeName, applyJson, dryRunParam, ct);
 
             return await BuildApplySuccessResultAsync(
                 httpContext, user, canonicalRouteKind, ns, routeName,
@@ -131,24 +126,22 @@ public sealed class YamlApplyService
             var code = (int)(ex.Response?.StatusCode ?? HttpStatusCode.BadGateway);
             if (code == 409)
             {
-                var latestObj = serverObj;
-                var latestRv = serverRv;
-                var latestYaml = serverYaml;
+                var latest = snapshot;
                 try
                 {
-                    (latestObj, latestYaml, latestRv) = await ReadServerResourceAsync(client, canonicalRouteKind, ns, routeName, ct);
+                    latest = await ReadServerResourceAsync(client, descriptor, ns, routeName, ct);
                 }
                 catch
                 {
                 }
 
-                if (IsStatusOnlyBump(parsed.Root, submittedGeneration, latestObj))
+                if (IsStatusOnlyBump(parsed.Root, submittedGeneration, latest.Metadata))
                 {
                     try
                     {
-                        var retryJson = BuildReplaceJsonPayload(parsed.Root, canonicalRouteKind, latestObj, latestRv);
+                        var retryJson = BuildReplaceJsonPayload(parsed.Root, descriptor, latest);
                         var retried = await ExecuteReplaceAsync(
-                            client, canonicalRouteKind, ns, routeName, retryJson, dryRunParam, ct);
+                            client, descriptor, ns, routeName, retryJson, dryRunParam, ct);
 
                         return await BuildApplySuccessResultAsync(
                             httpContext, user, canonicalRouteKind, ns, routeName,
@@ -174,16 +167,16 @@ public sealed class YamlApplyService
                 if (!request.DryRun)
                 {
                     await WriteAuditAsync(httpContext, user, canonicalRouteKind, ns, routeName,
-                        new { dryRun = false, byteCount, changedPaths, conflict = true, expectedRv = request.ResourceVersion, serverRv = latestRv },
+                        new { dryRun = false, byteCount, changedPaths, conflict = true, expectedRv = request.ResourceVersion, serverRv = latest.ResourceVersion },
                         "error", StatusCodes.Status409Conflict, "ResourceVersion conflict.", ct);
                 }
 
                 return Results.Conflict(new YamlConflictDetails(
                     "K8S_CONFLICT",
                     "Resource was modified on the server. Reload and merge your changes.",
-                    latestRv,
-                    GetServerGeneration(latestObj),
-                    latestYaml,
+                    latest.ResourceVersion,
+                    latest.Generation,
+                    latest.Yaml,
                     changedPaths));
             }
 
@@ -199,6 +192,115 @@ public sealed class YamlApplyService
         }
     }
 
+    public async Task<IResult> CreateAsync(
+        YamlCreateRequest request,
+        HttpContext httpContext,
+        VelaUserContext user,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Yaml))
+        {
+            throw new VelaException(StatusCodes.Status400BadRequest, "YAML_EMPTY", "YAML payload must not be empty.");
+        }
+
+        var byteCount = Encoding.UTF8.GetByteCount(request.Yaml);
+        if (byteCount > MaxYamlBytes)
+        {
+            throw new VelaException(StatusCodes.Status400BadRequest, "YAML_TOO_LARGE",
+                $"YAML payload exceeds maximum allowed size of {MaxYamlBytes} bytes.");
+        }
+
+        var root = ParseYamlDocument(request.Yaml);
+        var kindNode = GetScalar(root, "kind");
+        if (string.IsNullOrWhiteSpace(kindNode))
+        {
+            throw new VelaException(StatusCodes.Status422UnprocessableEntity, "YAML_MISSING_KIND",
+                "YAML must include a 'kind' field.");
+        }
+
+        if (!KubernetesResourceRegistry.TryGetByKind(kindNode, out var descriptor) || !descriptor.YamlApplySupported)
+        {
+            throw new VelaException(StatusCodes.Status400BadRequest, "UNSUPPORTED_KIND",
+                $"Resource kind '{kindNode}' is not supported for YAML create.");
+        }
+
+        if (!root.Children.TryGetValue(new YamlScalarNode("metadata"), out var metaObj) ||
+            metaObj is not YamlMappingNode meta)
+        {
+            throw new VelaException(StatusCodes.Status422UnprocessableEntity, "YAML_MISSING_METADATA",
+                "YAML must include a 'metadata' object.");
+        }
+
+        var name = GetScalar(meta, "name");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new VelaException(StatusCodes.Status422UnprocessableEntity, "YAML_MISSING_NAME",
+                "YAML must include 'metadata.name'.");
+        }
+
+        string? ns = null;
+        if (!descriptor.IsClusterScoped)
+        {
+            ns = RequireNamespace(GetScalar(meta, "namespace"), descriptor.Kind);
+        }
+
+        var createJson = BuildCreateJsonPayload(root, descriptor, ns);
+        var collectionPath = descriptor.BuildCollectionPath(ns);
+        var query = request.DryRun ? "?fieldManager=vela&dryRun=All" : "?fieldManager=vela";
+
+        using var client = _k8sFactory.CreateForUser(user);
+        var concreteClient = (k8s.Kubernetes)client;
+        var baseUri = concreteClient.BaseUri.ToString().TrimEnd('/');
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUri}{collectionPath}{query}");
+        req.Content = new StringContent(createJson, Encoding.UTF8, "application/json");
+        if (concreteClient.Credentials is not null)
+        {
+            await concreteClient.Credentials.ProcessHttpRequestAsync(req, ct);
+        }
+
+        using var resp = await concreteClient.HttpClient.SendAsync(req, ct);
+        var respBody = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var code = (int)resp.StatusCode;
+            var (reason, message) = TryExtractK8sStatus(respBody);
+            _logger.LogWarning(
+                "Kubernetes POST create failed for {Kind} {Namespace}/{Name} with HTTP {StatusCode}: reason={Reason}, message={Message}",
+                descriptor.Kind, ns ?? "<cluster>", name, code, reason ?? "<none>", message ?? "<none>");
+
+            if (!request.DryRun)
+            {
+                await WriteCreateAuditAsync(httpContext, user, descriptor.Kind, ns, name,
+                    new { dryRun = false, byteCount },
+                    code == 403 ? "denied" : "error", code, $"Kubernetes API returned HTTP {code}.", ct);
+            }
+
+            throw new HttpOperationException($"Kubernetes POST create returned {code}")
+            {
+                Response = new HttpResponseMessageWrapper(resp, respBody)
+            };
+        }
+
+        var (createdYaml, createdRv) = FormatResourceResponse(descriptor.Kind, respBody);
+        if (!request.DryRun)
+        {
+            var summary = string.Equals(descriptor.Kind, "Secret", StringComparison.Ordinal)
+                ? (object)new { dryRun = false, byteCount }
+                : new { dryRun = false, byteCount, resourceVersion = createdRv };
+
+            await WriteCreateAuditAsync(httpContext, user, descriptor.Kind, ns, name,
+                summary, "success", StatusCodes.Status201Created, null, ct);
+        }
+
+        return Results.Ok(new YamlCreateResponse(
+            descriptor.Kind.ToLowerInvariant(),
+            name,
+            ns,
+            createdRv,
+            request.DryRun,
+            createdYaml));
+    }
+
     private static string RequireNamespace(string? ns, string kind)
     {
         if (string.IsNullOrWhiteSpace(ns))
@@ -209,8 +311,7 @@ public sealed class YamlApplyService
         return ns.Trim();
     }
 
-    private static (YamlMappingNode Root, IReadOnlyList<string> RootKeys) ParseAndValidateYaml(
-        string yaml, string expectedKind, string expectedName, string? expectedNs)
+    private static YamlMappingNode ParseYamlDocument(string yaml)
     {
         YamlStream stream;
         try
@@ -230,6 +331,14 @@ public sealed class YamlApplyService
             throw new VelaException(StatusCodes.Status422UnprocessableEntity, "YAML_INVALID_DOCUMENT",
                 "YAML must contain exactly one mapping document.");
         }
+
+        return root;
+    }
+
+    private static (YamlMappingNode Root, IReadOnlyList<string> RootKeys) ParseAndValidateYaml(
+        string yaml, string expectedKind, string expectedName, string? expectedNs)
+    {
+        var root = ParseYamlDocument(yaml);
 
         var kindNode = GetScalar(root, "kind");
         if (!string.Equals(kindNode, expectedKind, StringComparison.OrdinalIgnoreCase))
@@ -316,9 +425,9 @@ public sealed class YamlApplyService
             changedPaths));
     }
 
-    private static bool IsStatusOnlyBump(YamlMappingNode submittedRoot, long? requestGeneration, object serverObj)
+    private static bool IsStatusOnlyBump(YamlMappingNode submittedRoot, long? requestGeneration, V1ObjectMeta? serverMeta)
     {
-        if (serverObj is not IMetadata<V1ObjectMeta> metaHolder || metaHolder.Metadata is not { } serverMeta)
+        if (serverMeta is null)
         {
             return false;
         }
@@ -436,14 +545,46 @@ public sealed class YamlApplyService
         }
     }
 
-    private static long? GetServerGeneration(object serverObj)
-        => serverObj is IMetadata<V1ObjectMeta> metaHolder ? metaHolder.Metadata?.Generation : null;
+    private static string BuildCreateJsonPayload(
+        YamlMappingNode root,
+        KubernetesResourceDescriptor descriptor,
+        string? ns)
+    {
+        var jsonNode = YamlNodeToJsonNode(root) as JsonObject ?? new JsonObject();
+        jsonNode.Remove("status");
+
+        if (IsMissingOrNull(jsonNode, "apiVersion"))
+        {
+            jsonNode["apiVersion"] = descriptor.ExpectedApiVersion;
+        }
+
+        jsonNode["kind"] = descriptor.Kind;
+
+        if (jsonNode["metadata"] is not JsonObject metaObj)
+        {
+            metaObj = new JsonObject();
+            jsonNode["metadata"] = metaObj;
+        }
+
+        metaObj.Remove("managedFields");
+        metaObj.Remove("generation");
+        metaObj.Remove("selfLink");
+        metaObj.Remove("uid");
+        metaObj.Remove("creationTimestamp");
+        metaObj.Remove("resourceVersion");
+
+        if (!descriptor.IsClusterScoped && ns is not null)
+        {
+            metaObj["namespace"] = ns;
+        }
+
+        return jsonNode.ToJsonString();
+    }
 
     private static string BuildReplaceJsonPayload(
         YamlMappingNode root,
-        string canonicalKind,
-        object serverObj,
-        string? serverRv)
+        KubernetesResourceDescriptor descriptor,
+        ServerResourceSnapshot snapshot)
     {
         var jsonNode = YamlNodeToJsonNode(root) as JsonObject ?? new JsonObject();
         jsonNode.Remove("status");
@@ -458,7 +599,7 @@ public sealed class YamlApplyService
         metaObj.Remove("generation");
         metaObj.Remove("selfLink");
 
-        if (serverObj is IMetadata<V1ObjectMeta> metaHolder && metaHolder.Metadata is { } serverMeta)
+        if (snapshot.Metadata is { } serverMeta)
         {
             if (!string.IsNullOrEmpty(serverMeta.Uid))
             {
@@ -486,21 +627,20 @@ public sealed class YamlApplyService
             metaObj.Remove("creationTimestamp");
         }
 
-        if (!string.IsNullOrEmpty(serverRv))
+        if (!string.IsNullOrEmpty(snapshot.ResourceVersion))
         {
-            metaObj["resourceVersion"] = serverRv;
+            metaObj["resourceVersion"] = snapshot.ResourceVersion;
         }
         else
         {
             metaObj.Remove("resourceVersion");
         }
 
-        if (string.Equals(canonicalKind, "Service", StringComparison.Ordinal) &&
-            serverObj is V1Service liveSvc &&
-            liveSvc.Spec is not null &&
+        if (string.Equals(descriptor.Kind, "Service", StringComparison.Ordinal) &&
+            snapshot.ServiceSpec is not null &&
             jsonNode["spec"] is JsonObject svcSpec)
         {
-            PreserveServiceImmutableFields(svcSpec, liveSvc.Spec);
+            PreserveServiceImmutableFields(svcSpec, snapshot.ServiceSpec);
         }
 
         return jsonNode.ToJsonString();
@@ -623,48 +763,51 @@ public sealed class YamlApplyService
         return rootKeys.Where(k => !ignored.Contains(k)).Distinct(StringComparer.Ordinal).ToList();
     }
 
-    private static async Task<(object Obj, string Yaml, string? ResourceVersion)> ReadServerResourceAsync(
-        IKubernetes client, string kind, string? ns, string name, CancellationToken ct)
+    private static async Task<ServerResourceSnapshot> ReadServerResourceAsync(
+        IKubernetes client, KubernetesResourceDescriptor descriptor, string? ns, string name, CancellationToken ct)
     {
-        return kind switch
+        var itemPath = descriptor.BuildItemPath(name, ns);
+        var concreteClient = (k8s.Kubernetes)client;
+        var baseUri = concreteClient.BaseUri.ToString().TrimEnd('/');
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUri}{itemPath}");
+        if (concreteClient.Credentials is not null)
         {
-            "Namespace" => Serialize(await client.CoreV1.ReadNamespaceAsync(name, cancellationToken: ct)),
-            "Node" => Serialize(await client.CoreV1.ReadNodeAsync(name, cancellationToken: ct)),
-            "Pod" => Serialize(await client.CoreV1.ReadNamespacedPodAsync(name, ns!, cancellationToken: ct)),
-            "Deployment" => Serialize(await client.AppsV1.ReadNamespacedDeploymentAsync(name, ns!, cancellationToken: ct)),
-            "Service" => Serialize(await client.CoreV1.ReadNamespacedServiceAsync(name, ns!, cancellationToken: ct)),
-            "Ingress" => Serialize(await client.NetworkingV1.ReadNamespacedIngressAsync(name, ns!, cancellationToken: ct)),
-            "ConfigMap" => Serialize(await client.CoreV1.ReadNamespacedConfigMapAsync(name, ns!, cancellationToken: ct)),
-            "Secret" => SerializeMaskedSecret(await client.CoreV1.ReadNamespacedSecretAsync(name, ns!, cancellationToken: ct)),
-            _ => throw new VelaException(StatusCodes.Status400BadRequest, "UNSUPPORTED_KIND", $"Unsupported kind '{kind}'.")
-        };
-
-        static (object, string, string?) Serialize<T>(T obj) where T : IMetadata<V1ObjectMeta>
-            => (obj, KubernetesMappers.SerializeWithoutManagedFields(obj), obj.Metadata?.ResourceVersion);
-
-        static (object, string, string?) SerializeMaskedSecret(V1Secret secret)
-        {
-            var masked = MaskSecretCopy(secret);
-            return (masked, KubernetesMappers.SerializeWithoutManagedFields(masked), secret.Metadata?.ResourceVersion);
+            await concreteClient.Credentials.ProcessHttpRequestAsync(req, ct);
         }
+
+        using var resp = await concreteClient.HttpClient.SendAsync(req, ct);
+        var respBody = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new HttpOperationException($"Kubernetes GET returned {(int)resp.StatusCode}")
+            {
+                Response = new HttpResponseMessageWrapper(resp, respBody)
+            };
+        }
+
+        V1ObjectMeta? meta = null;
+        V1ServiceSpec? serviceSpec = null;
+        using (var doc = JsonDocument.Parse(respBody))
+        {
+            if (doc.RootElement.TryGetProperty("metadata", out var metaEl))
+            {
+                meta = KubernetesJson.Deserialize<V1ObjectMeta>(metaEl.GetRawText());
+            }
+        }
+
+        if (string.Equals(descriptor.Kind, "Service", StringComparison.Ordinal))
+        {
+            serviceSpec = KubernetesJson.Deserialize<V1Service>(respBody).Spec;
+        }
+
+        var (yaml, rv) = FormatResourceResponse(descriptor.Kind, respBody);
+        return new ServerResourceSnapshot(meta, serviceSpec, yaml, rv, meta?.Generation);
     }
 
     private async Task<(string Yaml, string? ResourceVersion)> ExecuteReplaceAsync(
-        IKubernetes client, string kind, string? ns, string name, string jsonPayload, string? dryRun, CancellationToken ct)
+        IKubernetes client, KubernetesResourceDescriptor descriptor, string? ns, string name, string jsonPayload, string? dryRun, CancellationToken ct)
     {
-        var relativePath = kind switch
-        {
-            "Namespace" => $"/api/v1/namespaces/{Uri.EscapeDataString(name)}",
-            "Node" => $"/api/v1/nodes/{Uri.EscapeDataString(name)}",
-            "Pod" => $"/api/v1/namespaces/{Uri.EscapeDataString(ns!)}/pods/{Uri.EscapeDataString(name)}",
-            "Deployment" => $"/apis/apps/v1/namespaces/{Uri.EscapeDataString(ns!)}/deployments/{Uri.EscapeDataString(name)}",
-            "Service" => $"/api/v1/namespaces/{Uri.EscapeDataString(ns!)}/services/{Uri.EscapeDataString(name)}",
-            "Ingress" => $"/apis/networking.k8s.io/v1/namespaces/{Uri.EscapeDataString(ns!)}/ingresses/{Uri.EscapeDataString(name)}",
-            "ConfigMap" => $"/api/v1/namespaces/{Uri.EscapeDataString(ns!)}/configmaps/{Uri.EscapeDataString(name)}",
-            "Secret" => $"/api/v1/namespaces/{Uri.EscapeDataString(ns!)}/secrets/{Uri.EscapeDataString(name)}",
-            _ => throw new VelaException(StatusCodes.Status400BadRequest, "UNSUPPORTED_KIND", $"Unsupported kind '{kind}'.")
-        };
-
+        var relativePath = descriptor.BuildItemPath(name, ns);
         var query = dryRun is not null
             ? $"?fieldManager=vela&dryRun={Uri.EscapeDataString(dryRun)}"
             : "?fieldManager=vela";
@@ -686,7 +829,7 @@ public sealed class YamlApplyService
             var (reason, message) = TryExtractK8sStatus(respBody);
             _logger.LogWarning(
                 "Kubernetes PUT replace failed for {Kind} {Namespace}/{Name} with HTTP {StatusCode}: reason={Reason}, message={Message}",
-                kind, ns ?? "<cluster>", name, (int)resp.StatusCode, reason ?? "<none>", message ?? "<none>");
+                descriptor.Kind, ns ?? "<cluster>", name, (int)resp.StatusCode, reason ?? "<none>", message ?? "<none>");
 
             throw new HttpOperationException($"Kubernetes PUT replace returned {(int)resp.StatusCode}")
             {
@@ -694,27 +837,30 @@ public sealed class YamlApplyService
             };
         }
 
-        return kind switch
-        {
-            "Namespace" => Finish(KubernetesJson.Deserialize<V1Namespace>(respBody)),
-            "Node" => Finish(KubernetesJson.Deserialize<V1Node>(respBody)),
-            "Pod" => Finish(KubernetesJson.Deserialize<V1Pod>(respBody)),
-            "Deployment" => Finish(KubernetesJson.Deserialize<V1Deployment>(respBody)),
-            "Service" => Finish(KubernetesJson.Deserialize<V1Service>(respBody)),
-            "Ingress" => Finish(KubernetesJson.Deserialize<V1Ingress>(respBody)),
-            "ConfigMap" => Finish(KubernetesJson.Deserialize<V1ConfigMap>(respBody)),
-            "Secret" => FinishMaskedSecret(KubernetesJson.Deserialize<V1Secret>(respBody)),
-            _ => throw new VelaException(StatusCodes.Status400BadRequest, "UNSUPPORTED_KIND", $"Unsupported kind '{kind}'.")
-        };
+        return FormatResourceResponse(descriptor.Kind, respBody);
+    }
 
-        static (string, string?) Finish<T>(T obj) where T : IMetadata<V1ObjectMeta>
-            => (KubernetesMappers.SerializeWithoutManagedFields(obj), obj.Metadata?.ResourceVersion);
-
-        static (string, string?) FinishMaskedSecret(V1Secret secret)
+    private static (string Yaml, string? ResourceVersion) FormatResourceResponse(string canonicalKind, string respBody)
+    {
+        if (string.Equals(canonicalKind, "Secret", StringComparison.Ordinal))
         {
+            var secret = KubernetesJson.Deserialize<V1Secret>(respBody);
             var masked = MaskSecretCopy(secret);
-            return (KubernetesMappers.SerializeWithoutManagedFields(masked), secret.Metadata?.ResourceVersion);
+            return (KubernetesMappingHelpers.SerializeWithoutManagedFields(masked), secret.Metadata?.ResourceVersion);
         }
+
+        string? rv = null;
+        using (var doc = JsonDocument.Parse(respBody))
+        {
+            if (doc.RootElement.TryGetProperty("metadata", out var metaEl) &&
+                metaEl.TryGetProperty("resourceVersion", out var rvEl) &&
+                rvEl.ValueKind == JsonValueKind.String)
+            {
+                rv = rvEl.GetString();
+            }
+        }
+
+        return (KubernetesMappingHelpers.SerializeRawJsonWithoutManagedFields(respBody), rv);
     }
 
     public static V1Secret MaskSecretCopy(V1Secret secret)
@@ -769,6 +915,16 @@ public sealed class YamlApplyService
     {
         return _audit.AppendAsync(new AuditEntryRequest(
             user.UserId, user.Username, user.K8sGroups, AuditActions.YamlApply,
+            kind, ns, name, summary, status, statusCode, error,
+            httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
+    }
+
+    private Task WriteCreateAuditAsync(
+        HttpContext httpContext, VelaUserContext user, string kind, string? ns, string name,
+        object summary, string status, int statusCode, string? error, CancellationToken ct)
+    {
+        return _audit.AppendAsync(new AuditEntryRequest(
+            user.UserId, user.Username, user.K8sGroups, AuditActions.YamlCreate,
             kind, ns, name, summary, status, statusCode, error,
             httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
     }

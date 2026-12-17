@@ -28,6 +28,10 @@ public static class AuditActions
     public const string Restart = "restart";
     public const string Rollback = "rollback";
     public const string YamlApply = "yaml_apply";
+    public const string YamlCreate = "yaml_create";
+    public const string CronJobTrigger = "cronjob_trigger";
+    public const string CronJobSuspend = "cronjob_suspend";
+    public const string JobRerun = "job_rerun";
     public const string Delete = "delete";
     public const string ExecStart = "exec_start";
     public const string ExecEnd = "exec_end";
