@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@/lib/cn";
 import { Input } from "./Input";
 
@@ -14,6 +15,7 @@ export interface ComboboxProps {
   onChange: (value: string) => void;
   options: ComboboxOption[];
   placeholder?: string;
+  searchPlaceholder?: string;
   searchable?: boolean;
   multi?: boolean;
   compact?: boolean;
@@ -28,6 +30,7 @@ export function Combobox({
   onChange,
   options,
   placeholder = "Select...",
+  searchPlaceholder = "Search...",
   searchable = true,
   multi = false,
   compact = false,
@@ -38,7 +41,9 @@ export function Combobox({
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [focusIdx, setFocusIdx] = React.useState(0);
+  const [menuStyle, setMenuStyle] = React.useState<React.CSSProperties>({});
   const wrapRef = React.useRef<HTMLDivElement>(null);
+  const menuRef = React.useRef<HTMLDivElement>(null);
 
   const selectedArr = multi ? (Array.isArray(value) ? value : []) : [String(value)];
   const currentLabel = multi
@@ -52,21 +57,70 @@ export function Combobox({
     [options, query]
   );
 
+  const updatePosition = React.useCallback(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const minW = Math.max(rect.width, compact ? 96 : 180);
+    const maxW = Math.min(Math.max(rect.width, 340), window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - minW - 8));
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = menuUp || (spaceBelow < 260 && rect.top > spaceBelow);
+
+    if (openUp) {
+      setMenuStyle({
+        position: "fixed",
+        left,
+        bottom: Math.max(8, window.innerHeight - rect.top + 5),
+        minWidth: minW,
+        maxWidth: maxW
+      });
+    } else {
+      setMenuStyle({
+        position: "fixed",
+        left,
+        top: Math.max(8, rect.bottom + 5),
+        minWidth: minW,
+        maxWidth: maxW
+      });
+    }
+  }, [compact, menuUp]);
+
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const onReposition = () => updatePosition();
+    window.addEventListener("resize", onReposition);
+    window.addEventListener("scroll", onReposition, true);
+    return () => {
+      window.removeEventListener("resize", onReposition);
+      window.removeEventListener("scroll", onReposition, true);
+    };
+  }, [open, updatePosition]);
+
   React.useEffect(() => {
     if (!open) return;
     const onDocClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        wrapRef.current &&
+        !wrapRef.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
 
@@ -103,7 +157,7 @@ export function Combobox({
   };
 
   return (
-    <div ref={wrapRef} className={cn("relative inline-block", compact ? "min-w-[74px]" : "min-w-[150px]", className)}>
+    <div ref={wrapRef} className={cn("relative inline-block max-w-full min-w-0", compact ? "min-w-[74px]" : "min-w-[150px]", className)}>
       <button
         id={id}
         type="button"
@@ -118,71 +172,72 @@ export function Combobox({
         }}
         onKeyDown={handleKeyDown}
         className={cn(
-          "w-full flex items-center justify-between gap-2 rounded-[8px] border font-semibold cursor-pointer",
+          "w-full min-w-0 flex items-center justify-between gap-2 rounded-[8px] border font-semibold cursor-pointer",
           "bg-[var(--inp-bg)] text-[var(--inp-fg)] border-[var(--inp-bd)] hover:border-[var(--btn-sec-bd-hover)] hover:bg-[var(--btn-sec-bg-hover)] hover:text-[var(--btn-sec-fg-hover)]",
           compact ? "px-2 py-1 text-[12px]" : "px-2.5 py-1.5 text-[12.5px]"
         )}
       >
-        <span className="truncate">{currentLabel}</span>
-        <span aria-hidden="true" className="text-[10px]">
+        <span className="truncate min-w-0 flex-1 text-left">{currentLabel}</span>
+        <span aria-hidden="true" className="text-[10px] shrink-0">
           ▾
         </span>
       </button>
 
-      {open && (
-        <div
-          className={cn(
-            "v-combo-menu absolute left-0 min-w-full w-max max-w-[300px] z-[95] rounded-[10px] p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.52)]",
-            menuUp ? "bottom-[calc(100%+5px)]" : "top-[calc(100%+5px)]"
-          )}
-        >
-          {searchable && (
-            <Input
-              autoFocus
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setFocusIdx(0);
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder="Search..."
-              className="mb-1.5 px-2 py-1 text-[12px]"
-            />
-          )}
-          <div role="listbox" aria-multiselectable={multi || undefined} className="max-h-[210px] overflow-y-auto grid gap-0.5">
-            {filtered.length === 0 ? (
-              <div className="p-2.5 text-[12px] text-[var(--fg-muted)] text-center">No matching options</div>
-            ) : (
-              filtered.map((opt, idx) => {
-                const selected = selectedArr.includes(opt.value);
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    onClick={() => {
-                      onChange(opt.value);
-                      if (!multi) setOpen(false);
-                    }}
-                    className={cn(
-                      "flex items-center justify-between gap-2 px-2 py-1.5 rounded-[6px] text-[12.5px] text-left cursor-pointer w-full border-0",
-                      selected
-                        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
-                        : idx === focusIdx
-                          ? "bg-[var(--btn-sec-bg-hover)] text-[var(--btn-sec-fg-hover)]"
-                          : "bg-transparent text-[var(--inp-fg)] hover:bg-[var(--btn-sec-bg-hover)] hover:text-[var(--btn-sec-fg-hover)]"
-                    )}
-                  >
-                    <span>{opt.label}</span>
-                    {selected && <span>✓</span>}
-                  </button>
-                );
-              })
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={menuStyle}
+            className="v-combo-menu fixed z-[220] rounded-[10px] p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.52)]"
+          >
+            {searchable && (
+              <Input
+                autoFocus
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setFocusIdx(0);
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder={searchPlaceholder}
+                className="mb-1.5 px-2 py-1 text-[12px]"
+              />
             )}
-          </div>
-        </div>
-      )}
+            <div role="listbox" aria-multiselectable={multi || undefined} className="max-h-[210px] overflow-y-auto grid gap-0.5">
+              {filtered.length === 0 ? (
+                <div className="p-2.5 text-[12px] text-[var(--fg-muted)] text-center">No matching options</div>
+              ) : (
+                filtered.map((opt, idx) => {
+                  const selected = selectedArr.includes(opt.value);
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => {
+                        onChange(opt.value);
+                        if (!multi) setOpen(false);
+                      }}
+                      className={cn(
+                        "flex items-center justify-between gap-2 px-2 py-1.5 rounded-[6px] text-[12.5px] text-left cursor-pointer w-full border-0",
+                        selected
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                          : idx === focusIdx
+                            ? "bg-[var(--btn-sec-bg-hover)] text-[var(--btn-sec-fg-hover)]"
+                            : "bg-transparent text-[var(--inp-fg)] hover:bg-[var(--btn-sec-bg-hover)] hover:text-[var(--btn-sec-fg-hover)]"
+                      )}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      {selected && <span className="shrink-0">✓</span>}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

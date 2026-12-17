@@ -49,6 +49,7 @@ interface AppState {
   logout: () => Promise<void>;
   addToast: (message: string, undo?: () => void, tone?: ToastItem["tone"]) => void;
   dismissToast: (id: string) => void;
+  syncWarningNotifications: (items: NotificationItem[]) => void;
   markAllNotificationsRead: () => void;
 }
 
@@ -148,6 +149,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }, 3500);
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
+  syncWarningNotifications: (items) =>
+    set((s) => {
+      const readIds = new Set(s.notifications.filter((n) => n.read).map((n) => n.id));
+      return {
+        notifications: items.map((n) => ({ ...n, read: readIds.has(n.id) }))
+      };
+    }),
   markAllNotificationsRead: () =>
     set((s) => ({ notifications: s.notifications.map((n) => ({ ...n, read: true })) }))
 }));

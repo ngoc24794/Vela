@@ -71,8 +71,16 @@ describe("Aurora Primitives", () => {
     expect(screen.getByText("api-gateway")).toBeInTheDocument();
   });
 
-  it("formats dates according to locale (vi dd/MM/yyyy HH:mm, en Nov 19, 2026 HH:mm)", () => {
-    expect(formatDateTime("2026-11-19T19:26:00Z", "vi")).toBe("19/11/2026 19:26");
-    expect(formatDateTime("2026-11-19T19:26:00Z", "en")).toBe("Nov 19, 2026 19:26");
+  it("formats dates in local time according to locale (vi dd/MM/yyyy HH:mm, en Nov 19, 2026 HH:mm)", () => {
+    const localSample = new Date(2026, 10, 19, 19, 26, 0);
+    expect(formatDateTime(localSample, "vi")).toBe("19/11/2026 19:26");
+    expect(formatDateTime(localSample, "en")).toBe("Nov 19, 2026 19:26");
+
+    const utcInput = "2026-11-19T19:26:00Z";
+    const parsed = new Date(utcInput);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    expect(formatDateTime(utcInput, "vi")).toBe(
+      `${pad(parsed.getDate())}/${pad(parsed.getMonth() + 1)}/${parsed.getFullYear()} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
+    );
   });
 });

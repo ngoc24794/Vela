@@ -22,6 +22,8 @@ public static class AuditActions
     public const string ConfigMapUpdate = "configmap_update";
     public const string SecretCreate = "secret_create";
     public const string SecretUpdate = "secret_update";
+    public const string SecretTlsRenew = "secret_tls_renew";
+    public const string CertManagerCertificateUpsert = "cert_manager_certificate_upsert";
     public const string Scale = "scale";
     public const string Restart = "restart";
     public const string Rollback = "rollback";

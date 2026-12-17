@@ -14,8 +14,80 @@ import { formatDateTime, formatRelativeTime } from "@/lib/format";
 
 Chart.register(...registerables);
 
-const DONUT_COLORS_DARK = ["#22d3ee", "#818cf8", "#fbbf24", "#34d399", "#f472b6"];
-const DONUT_COLORS_LIGHT = ["#0369a1", "#4f46e5", "#b45309", "#047857", "#be185d"];
+const DONUT_COLORS_DARK = ["#22d3ee", "#818cf8", "#fbbf24", "#34d399", "#f472b6", "#94a3b8"];
+const DONUT_COLORS_LIGHT = ["#0369a1", "#4f46e5", "#b45309", "#047857", "#be185d", "#64748b"];
+
+export interface ClusterHealthInput {
+  nodesAccessible: boolean;
+  totalNodes: number;
+  readyNodes: number;
+  notReadyNodes: number;
+  podsAccessible: boolean;
+  totalPods: number;
+  runningPods: number;
+  deploysAccessible: boolean;
+  totalDeploys: number;
+  readyDeploys: number;
+  degradedDeploys: number;
+  eventsAccessible: boolean;
+  warningCount: number;
+  anyRestricted?: boolean;
+}
+
+export function computeClusterHealth(input: ClusterHealthInput): {
+  score: number | null;
+  status: "allGreen" | "attention" | "degraded" | "critical" | "unknown";
+} {
+  const ratios: number[] = [];
+  if (input.nodesAccessible && input.totalNodes > 0) ratios.push((input.readyNodes / input.totalNodes) * 100);
+  if (input.podsAccessible && input.totalPods > 0) ratios.push((input.runningPods / input.totalPods) * 100);
+  if (input.deploysAccessible && input.totalDeploys > 0) ratios.push((input.readyDeploys / input.totalDeploys) * 100);
+
+  if (ratios.length === 0) return { score: null, status: "unknown" };
+
+  const base = ratios.reduce((a, b) => a + b, 0) / ratios.length;
+  const warningPenalty =
+    input.eventsAccessible && input.warningCount > 0 ? Math.min(15, Math.max(2, input.warningCount * 2)) : 0;
+  let score = Math.max(0, Math.min(100, Math.round(base - warningPenalty)));
+
+  const hasIssues =
+    input.notReadyNodes > 0 ||
+    input.totalPods - input.runningPods > 0 ||
+    input.degradedDeploys > 0 ||
+    (input.eventsAccessible && input.warningCount > 0);
+
+  if (hasIssues && score === 100) {
+    score = 99;
+  }
+
+  if (score === 100 && !hasIssues && !input.anyRestricted) {
+    return { score, status: "allGreen" };
+  }
+  if (score < 70) return { score, status: "critical" };
+  if (score < 90 || input.anyRestricted) return { score, status: "degraded" };
+  return { score, status: "attention" };
+}
+
+export function computeNamespaceDistribution(
+  byNs: Record<string, number>,
+  totalPodsHint: number,
+  otherLabel: string
+): { entries: [string, number][]; total: number } {
+  const sorted = Object.entries(byNs)
+    .filter(([, cnt]) => cnt > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const sumAll = sorted.reduce((s, [, c]) => s + c, 0);
+  const total = Math.max(totalPodsHint, sumAll) || 1;
+  if (sorted.length <= 5) {
+    return { entries: sorted, total };
+  }
+  const top5 = sorted.slice(0, 5);
+  const restSum = sorted.slice(5).reduce((s, [, c]) => s + c, 0) + Math.max(0, totalPodsHint - sumAll);
+  return {
+    entries: restSum > 0 ? [...top5, [otherLabel, restSum]] : top5,
+    total
+  };
+}
 
 export function OverviewPage() {
   const { t, i18n } = useTranslation();
@@ -39,11 +111,19 @@ export function OverviewPage() {
     queryFn: () => velaApi.getPods({ namespace: activeNs }),
     retry: false
   });
+  const secretsQuery = useQuery({
+    queryKey: ["secrets", activeNs],
+    queryFn: () => velaApi.getSecrets({ namespace: activeNs }),
+    retry: false
+  });
 
   const overview = overviewQuery.data;
   const nodes = nodesQuery.data?.items || [];
   const pods = podsQuery.data?.items || [];
   const recentWarnings = overview?.events.recentWarnings || [];
+  const expiringTls = (secretsQuery.data?.items || []).filter(
+    (s) => s.type === "kubernetes.io/tls" && s.certDaysLeft !== null && s.certDaysLeft < 30
+  );
 
   const filteredPods = pods.filter((p) => activeNs === "ALL" || p.ns === activeNs);
   const unhealthy = filteredPods.filter((p) => p.status !== "Running");
@@ -60,35 +140,45 @@ export function OverviewPage() {
   const runningPods = podsAccessible ? (overview?.pods.running ?? filteredPods.filter((p) => p.status === "Running").length) : 0;
   const readyNodes = nodesAccessible ? (overview?.nodes.ready ?? nodes.filter((n) => n.status.startsWith("Ready")).length) : 0;
   const totalNodes = nodesAccessible ? (overview?.nodes.total ?? nodes.length) : 0;
+  const notReadyNodes = nodesAccessible ? (overview?.nodes.notReady ?? Math.max(0, totalNodes - readyNodes)) : 0;
   const readyDeploys = deploysAccessible ? (overview?.deployments.ready ?? 0) : 0;
   const totalDeploys = deploysAccessible ? (overview?.deployments.total ?? 0) : 0;
+  const degradedDeploys = deploysAccessible ? (overview?.deployments.degraded ?? Math.max(0, totalDeploys - readyDeploys)) : 0;
+  const warningCount = eventsAccessible ? (overview?.events.warningCount ?? recentWarnings.length) : 0;
 
-  const ratios: number[] = [];
-  if (nodesAccessible && totalNodes > 0) ratios.push(Math.round((readyNodes / totalNodes) * 100));
-  if (podsAccessible && totalPods > 0) ratios.push(Math.round((runningPods / totalPods) * 100));
-  if (deploysAccessible && totalDeploys > 0) ratios.push(Math.round((readyDeploys / totalDeploys) * 100));
+  const { score, status: healthStatus } = computeClusterHealth({
+    nodesAccessible,
+    totalNodes,
+    readyNodes,
+    notReadyNodes,
+    podsAccessible,
+    totalPods,
+    runningPods,
+    deploysAccessible,
+    totalDeploys,
+    readyDeploys,
+    degradedDeploys,
+    eventsAccessible,
+    warningCount,
+    anyRestricted
+  });
 
-  const hasHealthData = ratios.length > 0;
-  const score: number | null = hasHealthData
-    ? Math.max(0, Math.min(100, Math.round(ratios.reduce((a, b) => a + b, 0) / ratios.length)))
-    : null;
+  const healthLabel = allRestricted ? t("overviewDeck.restricted") : t(`overviewDeck.${healthStatus}`);
 
-  const healthLabel = allRestricted
-    ? t("overviewDeck.restricted")
-    : score === null
-      ? t("overviewDeck.unknown")
-      : score === 100 && !anyRestricted
-        ? t("overviewDeck.allGreen")
-        : t("overviewDeck.degraded");
-
-  const healthTone: "ok" | "warn" | "neu" =
-    score === 100 && !anyRestricted ? "ok" : score !== null || allRestricted ? "warn" : "neu";
+  const healthTone: "ok" | "warn" | "err" | "neu" =
+    healthStatus === "allGreen"
+      ? "ok"
+      : healthStatus === "critical"
+        ? "err"
+        : score !== null || allRestricted
+          ? "warn"
+          : "neu";
 
   const nodePct = totalNodes > 0 ? Math.round((readyNodes / totalNodes) * 100) : 0;
   const podPct = totalPods > 0 ? Math.round((runningPods / totalPods) * 100) : 0;
   const deployPct = totalDeploys > 0 ? Math.round((readyDeploys / totalDeploys) * 100) : 0;
 
-  const nsEntries = React.useMemo(() => {
+  const { entries: nsEntries, total: nsTotalForDonut } = React.useMemo(() => {
     const byNs =
       overview?.pods.byNamespace && Object.keys(overview.pods.byNamespace).length > 0
         ? overview.pods.byNamespace
@@ -96,12 +186,8 @@ export function OverviewPage() {
             acc[p.ns] = (acc[p.ns] || 0) + 1;
             return acc;
           }, {});
-    return Object.entries(byNs)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5);
-  }, [overview?.pods.byNamespace, filteredPods]);
-
-  const nsTotalForDonut = nsEntries.reduce((sum, [, cnt]) => sum + cnt, 0) || 1;
+    return computeNamespaceDistribution(byNs, totalPods, t("overviewDeck.other"));
+  }, [overview?.pods.byNamespace, filteredPods, totalPods, t]);
 
   const healthRef = React.useRef<HTMLCanvasElement>(null);
   const donutRef = React.useRef<HTMLCanvasElement>(null);
@@ -165,7 +251,7 @@ export function OverviewPage() {
     return () => instances.forEach((c) => c.destroy());
   }, [theme, score, nsEntries]);
 
-  const paletteCss = ["var(--accent)", "var(--accent-2)", "var(--warn)", "var(--ok)", "#f472b6"];
+  const paletteCss = ["var(--accent)", "var(--accent-2)", "var(--warn)", "var(--ok)", "#f472b6", "#64748b"];
 
   if (overviewQuery.isLoading) {
     return (
@@ -427,6 +513,20 @@ export function OverviewPage() {
               {t("overviewDeck.viewAll")}
             </Button>
           </div>
+          {expiringTls.length > 0 && (
+            <div className="mb-2 px-2.5 py-1.5 rounded-lg border border-[var(--warn-bd)] bg-[var(--warn-soft)] text-[var(--warn)] text-[12px] flex items-center justify-between gap-2 shrink-0">
+              <span>
+                {t("tls.expiringAlertTitle")}: <strong className="mono">{expiringTls.length}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => navigate("/secrets?filter=tls")}
+                className="underline bg-transparent border-0 p-0 cursor-pointer text-[var(--warn)] font-semibold text-[12px]"
+              >
+                {t("tls.expiringAlertAction")}
+              </button>
+            </div>
+          )}
           <div className="flex-1 min-h-0 overflow-y-auto">
             <table className="w-full text-left border-collapse">
               <thead>

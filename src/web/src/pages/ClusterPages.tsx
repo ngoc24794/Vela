@@ -131,11 +131,31 @@ export function NodesPage() {
             },
             { key: "status", label: "Status", width: "18%", sortKey: "status", render: (n) => <StatusBadge status={n.status} /> },
             { key: "role", label: "Roles", width: "17%", render: (n) => <span className="mono">{n.role}</span> },
-            { key: "cpu", label: "CPU", width: "8%", sortKey: "cpu", render: (n) => <span className="mono">{n.cpu !== null ? `${n.cpu}%` : "N/A"}</span> },
-            { key: "mem", label: "Memory", width: "9%", sortKey: "mem", render: (n) => <span className="mono">{n.mem !== null ? `${n.mem}%` : "N/A"}</span> },
+            {
+              key: "cpu",
+              label: "CPU",
+              width: "10%",
+              sortKey: "cpu",
+              render: (n) => (
+                <span className="mono text-[12px]">
+                  {n.cpu !== null ? `${n.cpu}%` : n.cpuCapacity || "N/A"}
+                </span>
+              )
+            },
+            {
+              key: "mem",
+              label: "Memory",
+              width: "11%",
+              sortKey: "mem",
+              render: (n) => (
+                <span className="mono text-[12px]">
+                  {n.mem !== null ? `${n.mem}%` : n.memCapacity || "N/A"}
+                </span>
+              )
+            },
             { key: "version", label: "Version", width: "11%", render: (n) => <span className="mono">{n.version}</span> },
             { key: "ip", label: "Internal IP", width: "13%", render: (n) => <span className="mono">{n.ip}</span> },
-            { key: "age", label: "Age", width: "9%", render: (n) => <span className="mono">{n.age}</span> }
+            { key: "age", label: "Age", width: "7%", render: (n) => <span className="mono">{n.age}</span> }
           ]}
         />
       ) : (
@@ -166,8 +186,9 @@ export function NodeDetailPage() {
     retry: false
   });
   const podsQuery = useQuery({
-    queryKey: ["pods", "ALL"],
-    queryFn: () => velaApi.getPods({ namespace: "ALL" }),
+    queryKey: ["pods", "ALL", "node", name],
+    queryFn: () => velaApi.getPods({ namespace: "ALL", fieldSelector: name ? `spec.nodeName=${name}` : undefined }),
+    enabled: Boolean(name),
     retry: false
   });
   const yamlQuery = useQuery({
@@ -202,9 +223,17 @@ export function NodeDetailPage() {
   const node = nodeQuery.data;
   if (!node) return null;
   const nodePods = (podsQuery.data?.items || []).filter((p) => p.node === node.name);
+  const podsPct =
+    node.podsPct !== null
+      ? node.podsPct
+      : node.podsCapacity && node.podsCapacity > 0
+        ? Math.min(100, Math.round((nodePods.length / node.podsCapacity) * 100))
+        : null;
 
-  const gauge = (pct: number | null, label: string, sub: string) => {
+  const gauge = (pct: number | null, label: string, sub: string, capacityFallback?: string) => {
     const safePct = pct ?? 0;
+    const displayValue = pct !== null ? `${pct}%` : capacityFallback ? capacityFallback : "N/A";
+    const displaySub = pct !== null ? sub : capacityFallback ? `${sub} · ${t("common.liveMetricsUnavailable")}` : t("common.metricsUnavailable");
     return (
       <div className="flex items-center gap-3">
         <svg width="64" height="64" viewBox="0 0 80 80" className="shrink-0">
@@ -221,13 +250,21 @@ export function NodeDetailPage() {
             strokeDashoffset={201 - (201 * safePct) / 100}
             transform="rotate(-90 40 40)"
           />
-          <text x="40" y="45" textAnchor="middle" fill="var(--fg)" fontFamily="var(--mono)" fontSize={pct === null ? "12" : "15"} fontWeight="700">
-            {pct !== null ? `${pct}%` : "N/A"}
+          <text
+            x="40"
+            y="44"
+            textAnchor="middle"
+            fill="var(--fg)"
+            fontFamily="var(--mono)"
+            fontSize={displayValue.length > 5 ? "9.5" : pct === null ? "12" : "15"}
+            fontWeight="700"
+          >
+            {displayValue}
           </text>
         </svg>
         <div>
           <div className="font-bold text-[13px]">{label}</div>
-          <div className="text-[11.5px] text-[var(--fg-muted)]">{pct !== null ? sub : t("common.metricsUnavailable")}</div>
+          <div className="text-[11.5px] text-[var(--fg-muted)]">{displaySub}</div>
         </div>
       </div>
     );
@@ -265,9 +302,20 @@ export function NodeDetailPage() {
         {tab === "overview" ? (
           <div className="main-scroll grid gap-4 content-start">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="card glass">{gauge(node.cpu, "CPU Capacity", node.cpuCapacity || "Node CPU")}</div>
-              <div className="card glass">{gauge(node.mem, "Memory Capacity", node.memCapacity || "Node Memory")}</div>
-              <div className="card glass">{gauge(node.podsPct, "Pods Allocated", `${nodePods.length} running on node`)}</div>
+              <div className="card glass">
+                {gauge(node.cpu, "CPU Capacity", node.cpuCapacity || "Node CPU", node.cpuCapacity)}
+              </div>
+              <div className="card glass">
+                {gauge(node.mem, "Memory Capacity", node.memCapacity || "Node Memory", node.memCapacity)}
+              </div>
+              <div className="card glass">
+                {gauge(
+                  podsPct,
+                  "Pods Allocated",
+                  node.podsCapacity ? `${nodePods.length} / ${node.podsCapacity} pods` : `${nodePods.length} running on node`,
+                  `${nodePods.length}`
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

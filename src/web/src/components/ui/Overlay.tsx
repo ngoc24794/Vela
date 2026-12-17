@@ -107,18 +107,32 @@ export function DropdownMenu({
   );
 }
 
+export type DialogSize = "sm" | "md" | "lg" | "xl" | "2xl";
+
+const DIALOG_SIZE_CLASSES: Record<DialogSize, string> = {
+  sm: "w-[min(440px,92vw)]",
+  md: "w-[min(540px,92vw)]",
+  lg: "w-[min(720px,94vw)]",
+  xl: "w-[min(880px,94vw)]",
+  "2xl": "w-[min(1060px,95vw)]"
+};
+
 export function Dialog({
   open,
   onClose,
   title,
-  maxWidth = "max-w-[480px]",
+  size = "md",
+  maxWidth,
+  className,
   children,
   footer
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  size?: DialogSize;
   maxWidth?: string;
+  className?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }) {
@@ -139,15 +153,24 @@ export function Dialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div role="dialog" aria-modal="true" aria-label={title} className={cn("modal-surface w-full rounded-[14px] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.6)]", maxWidth)}>
-        <div className="flex items-center justify-between mb-3.5">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={cn(
+          "modal-surface rounded-[14px] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.6)] max-h-[90vh] flex flex-col",
+          maxWidth ? cn("w-full", maxWidth) : DIALOG_SIZE_CLASSES[size],
+          className
+        )}
+      >
+        <div className="flex items-center justify-between mb-3.5 shrink-0">
           <h3 className="text-[16px] font-bold">{title}</h3>
           <Button size="sm" onClick={onClose} aria-label="Close dialog">
             X
           </Button>
         </div>
-        <div>{children}</div>
-        {footer && <div className="flex items-center justify-end gap-2 mt-4 pt-3 border-t border-[var(--border)]">{footer}</div>}
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-1 py-1 -mx-1">{children}</div>
+        {footer && <div className="flex items-center justify-end gap-2 mt-4 pt-3 border-t border-[var(--border)] shrink-0">{footer}</div>}
       </div>
     </div>
   );

@@ -302,10 +302,12 @@ public static class ConfigMapEndpoints
     private static ConfigMapSummaryDto MapSummary(V1ConfigMap cm)
     {
         var (keySizes, total) = ComputeSizes(cm);
+        var keys = keySizes.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
         return new ConfigMapSummaryDto(
             cm.Metadata?.Name ?? string.Empty,
             cm.Metadata?.NamespaceProperty ?? string.Empty,
-            keySizes.Count,
+            keys.Length,
+            keys,
             total,
             cm.Immutable == true,
             cm.Metadata?.CreationTimestamp,

@@ -59,8 +59,18 @@ export function mapNodeDto(raw: unknown): ClusterNode {
     typeof t === "string" ? t : `${t.key}${t.value ? `=${t.value}` : ""}:${t.effect}`
   );
   const cap = (n.capacity || {}) as AnyRecord;
-  const cpuCap = cap.cpu !== undefined ? `${cap.cpu} vCPU` : undefined;
+  const alloc = (n.allocatable || {}) as AnyRecord;
+  const cpuCap = cap.cpu !== undefined && cap.cpu !== null ? (String(cap.cpu).includes("vCPU") ? String(cap.cpu) : `${cap.cpu} vCPU`) : undefined;
   const memCap = typeof cap.memoryBytes === "number" ? `${(cap.memoryBytes / (1024 ** 3)).toFixed(1)} GiB` : undefined;
+  const podsCapacity = numOrNull(cap.pods ?? n.podsCapacity);
+  const allocatable =
+    alloc.cpu !== undefined || alloc.memoryBytes !== undefined || alloc.pods !== undefined
+      ? {
+          cpu: alloc.cpu !== undefined && alloc.cpu !== null ? String(alloc.cpu) : undefined,
+          memoryBytes: typeof alloc.memoryBytes === "number" ? alloc.memoryBytes : undefined,
+          pods: numOrNull(alloc.pods)
+        }
+      : undefined;
 
   return {
     name: String(n.name || meta.name || ""),
@@ -79,7 +89,9 @@ export function mapNodeDto(raw: unknown): ClusterNode {
     conditions,
     addresses: rawAddresses.map((a: AnyRecord) => ({ type: String(a.type || ""), address: String(a.address || "") })),
     cpuCapacity: cpuCap || (n.cpuCapacity ? String(n.cpuCapacity) : undefined),
-    memCapacity: memCap || (n.memoryCapacity || n.memCapacity ? String(n.memoryCapacity || n.memCapacity) : undefined)
+    memCapacity: memCap || (n.memoryCapacity || n.memCapacity ? String(n.memoryCapacity || n.memCapacity) : undefined),
+    podsCapacity,
+    allocatable
   };
 }
 
@@ -138,6 +150,9 @@ export function mapPodDto(raw: unknown): PodItem {
     restarts,
     node: String(p.nodeName || p.node || "-"),
     ip: String(p.podIP || p.ip || "-"),
+    hostIP: p.hostIP ? String(p.hostIP) : undefined,
+    qosClass: p.qosClass ? String(p.qosClass) : undefined,
+    serviceAccount: p.serviceAccountName || p.serviceAccount ? String(p.serviceAccountName || p.serviceAccount) : undefined,
     age: String(p.age || formatAge(createdAt)),
     createdAt: createdAt ? String(createdAt) : undefined,
     resourceVersion: p.resourceVersion || meta.resourceVersion ? String(p.resourceVersion || meta.resourceVersion) : undefined,
@@ -183,6 +198,16 @@ export function mapDeploymentDto(raw: unknown): DeploymentItem {
     resourceVersion: d.resourceVersion || meta.resourceVersion ? String(d.resourceVersion || meta.resourceVersion) : undefined,
     generation,
     labels: (d.labels || meta.labels || {}) as Record<string, string>,
+    strategy: d.strategy ? String(typeof d.strategy === "object" ? d.strategy.type || "" : d.strategy) : undefined,
+    selector: (d.selector?.matchLabels || d.selector || undefined) as Record<string, string> | undefined,
+    conditions: Array.isArray(d.conditions)
+      ? d.conditions.map((c: AnyRecord) => ({
+          type: String(c.type || ""),
+          status: String(c.status || "Unknown"),
+          reason: c.reason ? String(c.reason) : undefined,
+          message: c.message ? String(c.message) : undefined
+        }))
+      : undefined,
     revisions: Array.isArray(d.revisions)
       ? d.revisions.map((r: AnyRecord) => ({
           rev: Number(r.revision ?? r.rev ?? 0),
@@ -288,15 +313,25 @@ export function mapIngressDto(raw: unknown): IngressItem {
     }
   }
 
+  const tlsEntries: IngressItem["tlsEntries"] = tlsArr
+    .map((t: AnyRecord) => ({
+      secretName: String(t?.secretName || ""),
+      hosts: Array.isArray(t?.hosts) ? t.hosts.map((h: unknown) => String(h || "").trim()).filter(Boolean) : []
+    }))
+    .filter((t) => t.secretName || t.hosts.length > 0);
+
   return {
     name: String(ing.name || meta.name || ""),
     ns: String(ing.namespace || ing.ns || meta.namespace || "default"),
     className: String(ing.ingressClassName || ing.className || "-"),
     tlsSecret: String(ing.tlsSecret || tlsArr[0]?.secretName || "-"),
+    tlsEntries,
     address: String(ing.address || lbIps || ing.loadBalancerIP || "-"),
     age: String(ing.age || formatAge(createdAt)),
     createdAt: createdAt ? String(createdAt) : undefined,
     resourceVersion: ing.resourceVersion || meta.resourceVersion ? String(ing.resourceVersion || meta.resourceVersion) : undefined,
+    labels: (ing.labels || meta.labels || undefined) as Record<string, string> | undefined,
+    annotations: (ing.annotations || meta.annotations || undefined) as Record<string, string> | undefined,
     rules: flattenedRules
   };
 }
@@ -387,6 +422,9 @@ export function mapConfigMapDto(raw: unknown): ConfigMapItem {
     for (const k of cm.keys) mergedData[String(k)] = "";
   }
 
+  const keysList = Array.isArray(cm.keys) ? cm.keys.map(String) : undefined;
+  const keyCount = typeof cm.keyCount === "number" ? cm.keyCount : keysList ? keysList.length : Object.keys(mergedData).length;
+
   return {
     name: String(cm.name || meta.name || ""),
     ns: String(cm.namespace || cm.ns || meta.namespace || "default"),
@@ -397,7 +435,9 @@ export function mapConfigMapDto(raw: unknown): ConfigMapItem {
     labels: (cm.labels || meta.labels || {}) as Record<string, string>,
     usedByPods: Array.isArray(cm.usedByPods) ? cm.usedByPods.map(String) : [],
     data: mergedData,
-    binaryKeys
+    binaryKeys,
+    keyCount,
+    keys: keysList
   };
 }
 
@@ -437,17 +477,62 @@ export function mapSecretDto(raw: unknown): SecretItem {
     }
   }
 
+  const tlsRaw = s.tlsSummary && typeof s.tlsSummary === "object" ? (s.tlsSummary as AnyRecord) : null;
+  const tlsSummary = tlsRaw
+    ? {
+        subject: String(tlsRaw.subject || ""),
+        issuer: tlsRaw.issuer !== undefined && tlsRaw.issuer !== null ? String(tlsRaw.issuer) : null,
+        notBefore: String(tlsRaw.notBefore || ""),
+        notAfter: String(tlsRaw.notAfter || ""),
+        subjectAlternativeNames: Array.isArray(tlsRaw.subjectAlternativeNames)
+          ? tlsRaw.subjectAlternativeNames.map(String)
+          : [],
+        daysLeft: Number.isFinite(Number(tlsRaw.daysLeft))
+          ? Number(tlsRaw.daysLeft)
+          : tlsRaw.notAfter && !Number.isNaN(Date.parse(String(tlsRaw.notAfter)))
+            ? Math.ceil((Date.parse(String(tlsRaw.notAfter)) - Date.now()) / 86_400_000)
+            : 0
+      }
+    : null;
+
+  const computedDaysFromNotAfter =
+    tlsSummary?.notAfter && !Number.isNaN(Date.parse(tlsSummary.notAfter))
+      ? Math.ceil((Date.parse(tlsSummary.notAfter) - Date.now()) / 86_400_000)
+      : null;
+
+  const certDaysLeft =
+    tlsSummary !== null && Number.isFinite(tlsSummary.daysLeft)
+      ? tlsSummary.daysLeft
+      : numOrNull(s.certDaysLeft) ?? computedDaysFromNotAfter;
+
+  const annotationsRaw = (s.annotations || meta.annotations) as Record<string, unknown> | undefined;
+  const annotations =
+    annotationsRaw && typeof annotationsRaw === "object"
+      ? Object.fromEntries(Object.entries(annotationsRaw).map(([k, v]) => [k, String(v ?? "")]))
+      : undefined;
+
+  const keyCount =
+    typeof s.keyCount === "number"
+      ? s.keyCount
+      : Array.isArray(s.keys)
+        ? s.keys.length
+        : Object.keys(dataObj).length;
+
   return {
     name: String(s.name || meta.name || ""),
     ns: String(s.namespace || s.ns || meta.namespace || "default"),
     type: String(s.type || "Opaque"),
+    immutable: Boolean(s.immutable),
+    annotations,
     age: String(s.age || formatAge(createdAt)),
     createdAt: createdAt ? String(createdAt) : undefined,
     resourceVersion: s.resourceVersion || meta.resourceVersion ? String(s.resourceVersion || meta.resourceVersion) : undefined,
-    certDaysLeft: numOrNull(s.certDaysLeft),
-    certCn: s.certCn ? String(s.certCn) : undefined,
+    certDaysLeft,
+    certCn: tlsSummary?.subject || (s.certCn ? String(s.certCn) : undefined),
+    tlsSummary,
     usedByPods: Array.isArray(s.usedByPods) ? s.usedByPods.map(String) : [],
     data: dataObj,
-    keySizes
+    keySizes,
+    keyCount
   };
 }

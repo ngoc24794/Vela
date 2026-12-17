@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  mapConfigMapDto,
   mapDeploymentDto,
   mapEventDto,
   mapIngressDto,
@@ -7,6 +8,7 @@ import {
   mapNodeDto,
   mapOverviewDto,
   mapPodDto,
+  mapSecretDto,
   mapServiceDto
 } from "./k8sMappers";
 import { applyWatchBatch } from "./watchReducer";
@@ -22,13 +24,67 @@ describe("M2 K8s DTO Mappers", () => {
       internalIP: "10.0.1.12",
       cpuPercent: null,
       memoryPercent: null,
+      capacity: { cpu: "4", memoryBytes: 17179869184, pods: 110 },
+      allocatable: { cpu: "3800m", memoryBytes: 16000000000, pods: 110 },
       conditions: [{ type: "Ready", status: "True", message: "kubelet is posting ready status" }]
     });
     expect(node.name).toBe("worker-01");
     expect(node.role).toBe("worker");
+    expect(node.ip).toBe("10.0.1.12");
+    expect(node.cpuCapacity).toBe("4 vCPU");
+    expect(node.memCapacity).toBe("16.0 GiB");
+    expect(node.podsCapacity).toBe(110);
+    expect(node.allocatable?.pods).toBe(110);
     expect(node.cpu).toBeNull();
     expect(node.mem).toBeNull();
     expect(node.conditions).toHaveLength(1);
+  });
+
+  it("maps ConfigMap DTO preserving keyCount and keys", () => {
+    const cm = mapConfigMapDto({
+      name: "app-cfg",
+      namespace: "prod",
+      keyCount: 5,
+      keys: ["A", "B", "C", "D", "E"]
+    });
+    expect(cm.keyCount).toBe(5);
+    expect(cm.keys).toEqual(["A", "B", "C", "D", "E"]);
+    expect(Object.keys(cm.data)).toHaveLength(5);
+
+    const cmCountOnly = mapConfigMapDto({
+      name: "count-only-cfg",
+      namespace: "prod",
+      keyCount: 3
+    });
+    expect(cmCountOnly.keyCount).toBe(3);
+  });
+
+  it("maps Secret DTO with tlsSummary, immutable, annotations, and keyCount", () => {
+    const sec = mapSecretDto({
+      name: "wildcard-tls",
+      namespace: "prod",
+      type: "kubernetes.io/tls",
+      immutable: true,
+      annotations: { "cert-manager.io/issuer": "letsencrypt" },
+      keyCount: 2,
+      keys: [{ name: "tls.crt", byteLength: 1200 }, { name: "tls.key", byteLength: 1600 }],
+      tlsSummary: {
+        subject: "CN=*.vela.example.com",
+        issuer: "CN=R10, O=Let's Encrypt",
+        notBefore: "2026-01-01T00:00:00Z",
+        notAfter: "2027-01-01T00:00:00Z",
+        subjectAlternativeNames: ["*.vela.example.com", "vela.example.com"],
+        daysLeft: 42
+      }
+    });
+    expect(sec.immutable).toBe(true);
+    expect(sec.annotations?.["cert-manager.io/issuer"]).toBe("letsencrypt");
+    expect(sec.certDaysLeft).toBe(42);
+    expect(sec.certCn).toBe("CN=*.vela.example.com");
+    expect(sec.tlsSummary?.issuer).toBe("CN=R10, O=Let's Encrypt");
+    expect(sec.tlsSummary?.subjectAlternativeNames).toEqual(["*.vela.example.com", "vela.example.com"]);
+    expect(sec.keyCount).toBe(2);
+    expect(sec.data["tls.crt"]).toBe("********");
   });
 
   it("maps Pod, Deployment, Service, Ingress, Event and Overview DTOs", () => {

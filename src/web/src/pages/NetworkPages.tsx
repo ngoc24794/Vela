@@ -7,10 +7,13 @@ import { mapIngressDto, mapServiceDto } from "@/api/k8sMappers";
 import { useWatchResource } from "@/api/useWatchResource";
 import { useAppStore } from "@/store/useAppStore";
 import { Badge, Chip } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { DataTable, TableFooter, TableToolbar } from "@/components/ui/DataTable";
 import { ResourceErrorState, TableLoadingState } from "@/components/ui/ResourceState";
 import { EmptyState, Skeleton } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
+import { CertManagerIssueDialog } from "@/components/widgets/CertManagerIssueDialog";
+import { TlsRenewDialog } from "@/components/widgets/TlsRenewDialog";
 import { YamlEditorPanel } from "@/components/widgets/YamlEditorPanel";
 
 export function ServicesPage() {
@@ -190,11 +193,42 @@ export function ServiceDetailPage() {
       <div className="tab-panel-fill">
         {tab === "overview" ? (
           <div className="main-scroll grid grid-cols-1 md:grid-cols-2 gap-4 content-start">
+            <div className="card glass md:col-span-2">
+              <h3 className="font-bold mb-2.5">Metadata</h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[12.5px] mb-3">
+                <div>
+                  <div className="text-[11px] uppercase text-[var(--fg-dim)]">Cluster IP</div>
+                  <div className="mono font-semibold">{svc.clusterIP}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] uppercase text-[var(--fg-dim)]">External IP</div>
+                  <div className="mono font-semibold">{svc.externalIP || "-"}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] uppercase text-[var(--fg-dim)]">Type</div>
+                  <div className="mono font-semibold">{svc.type}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] uppercase text-[var(--fg-dim)]">Age</div>
+                  <div className="mono font-semibold">{svc.age}</div>
+                </div>
+              </div>
+              {Object.keys(svc.selector || {}).length > 0 && (
+                <div className="pt-2 border-t border-[var(--border)] flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] uppercase text-[var(--fg-dim)] mr-1">Selector:</span>
+                  {Object.entries(svc.selector).map(([k, v]) => (
+                    <Badge key={k} tone="neu">
+                      <span className="mono">{k}={v}</span>
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </div>
             <div className="card glass">
               <h3 className="font-bold mb-2.5">Service Port Map</h3>
               <div className="grid gap-2">
-                {svc.ports.map((pt) => (
-                  <div key={pt.name} className="flex items-center justify-between p-2.5 rounded-lg bg-[var(--glass-subtle)] border border-[var(--border)]">
+                {svc.ports.map((pt, idx) => (
+                  <div key={`${pt.name}-${idx}`} className="flex items-center justify-between p-2.5 rounded-lg bg-[var(--glass-subtle)] border border-[var(--border)]">
                     <span className="mono font-bold">
                       {pt.name} ({pt.protocol})
                     </span>
@@ -208,11 +242,15 @@ export function ServiceDetailPage() {
             <div className="card glass">
               <h3 className="font-bold mb-2.5">Endpoints ({svc.endpoints.length})</h3>
               <div className="flex flex-wrap gap-1.5">
-                {svc.endpoints.map((ep) => (
-                  <Badge key={ep} tone="ok">
-                    {ep}
-                  </Badge>
-                ))}
+                {svc.endpoints.length > 0 ? (
+                  svc.endpoints.map((ep) => (
+                    <Badge key={ep} tone="ok">
+                      {ep}
+                    </Badge>
+                  ))
+                ) : (
+                  <span className="text-[12px] text-[var(--fg-muted)]">No ready endpoints</span>
+                )}
               </div>
             </div>
           </div>
@@ -350,6 +388,7 @@ export function IngressesPage() {
 }
 
 export function IngressDetailPage() {
+  const { t } = useTranslation();
   const { ns, name } = useParams();
   const navigate = useNavigate();
   const { activeNs } = useAppStore();
@@ -367,7 +406,29 @@ export function IngressDetailPage() {
     enabled: Boolean(name),
     retry: false
   });
+  const cmStatusQuery = useQuery({
+    queryKey: ["cert-manager", "status", resolvedNs],
+    queryFn: () => velaApi.getCertManagerStatus(resolvedNs),
+    retry: false
+  });
+  const cmCertsQuery = useQuery({
+    queryKey: ["cert-manager", "certificates", resolvedNs],
+    queryFn: () => velaApi.getCertManagerCertificates(resolvedNs),
+    retry: false
+  });
+  const secQuery = useQuery({
+    queryKey: ["secrets", resolvedNs],
+    queryFn: () => velaApi.getSecrets({ namespace: resolvedNs }),
+    retry: false
+  });
+  const ingListQuery = useQuery({
+    queryKey: ["ingresses", resolvedNs],
+    queryFn: () => velaApi.getIngresses({ namespace: resolvedNs }),
+    retry: false
+  });
   const [tab, setTab] = React.useState("overview");
+  const [renewOpen, setRenewOpen] = React.useState(false);
+  const [cmOpen, setCmOpen] = React.useState(false);
 
   if (ingQuery.isLoading) {
     return (
@@ -388,6 +449,12 @@ export function IngressDetailPage() {
   if (!ing) return null;
   const ingName = ing.name || name!;
   const ingNs = ing.ns || resolvedNs;
+  const allTlsSecrets = (secQuery.data?.items || []).filter((s) => s.type === "kubernetes.io/tls");
+  const targetTlsSecret = ing.tlsSecret && ing.tlsSecret !== "-" ? allTlsSecrets.find((s) => s.name === ing.tlsSecret) || null : null;
+  const cmStatus = cmStatusQuery.data;
+  const cmIssuers = [...(cmStatus?.clusterIssuers || []), ...(cmStatus?.issuers || [])];
+  const cmCerts = cmCertsQuery.data?.items || [];
+  const hosts = [...new Set(ing.rules.map((r) => r.host).filter((h) => Boolean(h) && h !== "*"))];
 
   return (
     <div className="page-shell-col">
@@ -412,7 +479,40 @@ export function IngressDetailPage() {
       />
       <div className="tab-panel-fill">
         {tab === "overview" ? (
-          <div className="main-scroll grid gap-3 content-start">
+          <div className="main-scroll grid gap-4 content-start">
+            <div className="card glass">
+              <h3 className="font-bold mb-2.5">Metadata</h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[12.5px]">
+                <div>
+                  <div className="text-[11px] uppercase text-[var(--fg-dim)]">Address</div>
+                  <div className="mono font-semibold">{ing.address || "-"}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] uppercase text-[var(--fg-dim)]">Ingress Class</div>
+                  <div className="mono font-semibold">{ing.className || "-"}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] uppercase text-[var(--fg-dim)]">TLS</div>
+                  <div className="mono font-semibold flex items-center gap-1.5 flex-wrap">
+                    {ing.tlsSecret && ing.tlsSecret !== "-" ? <Badge tone="ok">{ing.tlsSecret}</Badge> : "HTTP only"}
+                    {ing.tlsSecret && ing.tlsSecret !== "-" && (
+                      <Button size="sm" onClick={() => setRenewOpen(true)}>
+                        {t("tls.renewAction")}
+                      </Button>
+                    )}
+                    {cmStatus?.installed && cmIssuers.length > 0 && (
+                      <Button size="sm" variant="primary" onClick={() => setCmOpen(true)}>
+                        {t("tls.enableLetsEncrypt")}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] uppercase text-[var(--fg-dim)]">Age</div>
+                  <div className="mono font-semibold">{ing.age}</div>
+                </div>
+              </div>
+            </div>
             <div className="card glass">
               <h3 className="font-bold mb-2.5">Routing Rules ({ing.rules.length})</h3>
               <div className="grid gap-2">
@@ -445,6 +545,26 @@ export function IngressDetailPage() {
           />
         )}
       </div>
+
+      <TlsRenewDialog
+        open={renewOpen}
+        onClose={() => setRenewOpen(false)}
+        initialTarget={targetTlsSecret}
+        allTlsSecrets={allTlsSecrets}
+        ingresses={ingListQuery.data?.items || [ing]}
+        certManagerCerts={cmCerts}
+        onRenewed={() => void ingQuery.refetch()}
+      />
+      <CertManagerIssueDialog
+        open={cmOpen}
+        onClose={() => setCmOpen(false)}
+        defaultNamespace={ingNs}
+        defaultDomains={hosts}
+        defaultIngressName={ingName}
+        issuers={cmIssuers}
+        ingresses={ingListQuery.data?.items || [ing]}
+        onIssued={() => void ingQuery.refetch()}
+      />
     </div>
   );
 }

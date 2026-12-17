@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiFetch, registerApiAuthHandlers, setApiCsrfToken } from "./http";
-import { validateK8sGroup } from "./client";
+import { normalizeAuthProfile, validateK8sGroup } from "./client";
 
 describe("HTTP Client & M1 Validation", () => {
   afterEach(() => {
@@ -58,5 +58,37 @@ describe("HTTP Client & M1 Validation", () => {
     expect(validateK8sGroup("system:masters")).toContain("forbidden");
     expect(validateK8sGroup("System:Admins")).toContain("forbidden");
     expect(validateK8sGroup("vela:dev-team")).toBeNull();
+  });
+
+  it("unwraps nested { user, csrfToken, mustChangePassword } from login() response", () => {
+    const profile = normalizeAuthProfile({
+      user: {
+        id: "u-admin",
+        username: "admin",
+        displayName: "Administrator",
+        velaRole: "vela-admin",
+        k8sGroups: ["vela:cluster-admin"],
+        mustChangePassword: false,
+        preferences: { theme: "light", language: "vi", defaultNamespace: "ALL" }
+      },
+      csrfToken: "csrf-nested-1",
+      mustChangePassword: true
+    });
+    expect(profile.username).toBe("admin");
+    expect(profile.displayName).toBe("Administrator");
+    expect(profile.velaRole).toBe("vela-admin");
+    expect(profile.csrfToken).toBe("csrf-nested-1");
+    expect(profile.mustChangePassword).toBe(true);
+    expect(profile.preferences?.language).toBe("vi");
+
+    const flat = normalizeAuthProfile({
+      username: "alice",
+      velaRole: "vela-user",
+      k8sGroups: ["vela:users"],
+      mustChangePassword: false,
+      csrfToken: "csrf-flat-2"
+    });
+    expect(flat.username).toBe("alice");
+    expect(flat.csrfToken).toBe("csrf-flat-2");
   });
 });
