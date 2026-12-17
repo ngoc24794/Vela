@@ -590,7 +590,7 @@ public static partial class SecretEndpoints
         }
     }
 
-    private static SecretSummaryDto MapSummary(V1Secret secret)
+    internal static SecretSummaryDto MapSummary(V1Secret secret)
     {
         var keys = (secret.Data ?? new Dictionary<string, byte[]>())
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)

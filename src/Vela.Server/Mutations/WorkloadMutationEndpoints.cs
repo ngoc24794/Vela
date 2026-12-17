@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using k8s;
 using k8s.Autorest;
@@ -8,16 +9,12 @@ using Vela.Server.Audit;
 using Vela.Server.Auth;
 using Vela.Server.Errors;
 using Vela.Server.Kubernetes;
+using Vela.Server.Kubernetes.Workloads;
 
 namespace Vela.Server.Mutations;
 
 public static class WorkloadMutationEndpoints
 {
-    private static readonly HashSet<string> SupportedDeleteKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Namespace", "Node", "Pod", "Deployment", "Service", "Ingress", "ConfigMap", "Secret"
-    };
-
     private static readonly HashSet<string> ValidPropagationPolicies = new(StringComparer.Ordinal)
     {
         "Background", "Foreground", "Orphan"
@@ -30,6 +27,13 @@ public static class WorkloadMutationEndpoints
         api.MapPost("/namespaces/{ns}/deployments/{name}/scale", ScaleDeploymentAsync);
         api.MapPost("/namespaces/{ns}/deployments/{name}/restart", RestartDeploymentAsync);
         api.MapPost("/namespaces/{ns}/deployments/{name}/rollback", RollbackDeploymentAsync);
+        api.MapPost("/namespaces/{ns}/statefulsets/{name}/scale", ScaleStatefulSetAsync);
+        api.MapPost("/namespaces/{ns}/statefulsets/{name}/restart", RestartStatefulSetAsync);
+        api.MapPost("/namespaces/{ns}/daemonsets/{name}/restart", RestartDaemonSetAsync);
+        api.MapPost("/namespaces/{ns}/cronjobs/{name}/trigger", TriggerCronJobAsync);
+        api.MapPost("/namespaces/{ns}/cronjobs/{name}/suspend", SuspendCronJobAsync);
+        api.MapPost("/namespaces/{ns}/jobs/{name}/rerun", RerunJobAsync);
+        api.MapPost("/resources/yaml", CreateResourceYamlAsync);
         api.MapPut("/resources/{kind}/{name}/yaml", ApplyResourceYamlAsync);
         api.MapDelete("/resources/{kind}/{name}", DeleteResourceAsync);
 
@@ -289,6 +293,352 @@ public static class WorkloadMutationEndpoints
         }
     }
 
+    private static async Task<IResult> ScaleStatefulSetAsync(
+        string ns,
+        string name,
+        ScaleStatefulSetRequest request,
+        HttpContext httpContext,
+        IKubernetesClientFactory k8sFactory,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        if (request.Replicas < 0)
+        {
+            throw new VelaException(StatusCodes.Status400BadRequest, "INVALID_REPLICAS",
+                "Replicas must be a non-negative integer (>= 0).");
+        }
+
+        var user = httpContext.GetRequiredVelaUser();
+        using var client = k8sFactory.CreateForUser(user);
+
+        int? previousReplicas = null;
+        try
+        {
+            var current = await client.AppsV1.ReadNamespacedStatefulSetScaleAsync(name, ns, cancellationToken: ct);
+            previousReplicas = current.Spec?.Replicas;
+
+            var patchPayload = JsonSerializer.Serialize(new { spec = new { replicas = request.Replicas } });
+            var patch = new V1Patch(patchPayload, V1Patch.PatchType.MergePatch);
+            var updated = await client.AppsV1.PatchNamespacedStatefulSetScaleAsync(patch, name, ns, cancellationToken: ct);
+
+            await WriteMutationAuditAsync(httpContext, user, audit, AuditActions.Scale,
+                "StatefulSet", ns, name,
+                new { previousReplicas, desiredReplicas = request.Replicas },
+                "success", StatusCodes.Status200OK, null, ct);
+
+            return Results.Ok(new ScaleDeploymentResponse(
+                name,
+                ns,
+                updated.Spec?.Replicas ?? request.Replicas,
+                updated.Metadata?.ResourceVersion));
+        }
+        catch (HttpOperationException ex)
+        {
+            await AuditK8sFailureAsync(httpContext, user, audit, AuditActions.Scale,
+                "StatefulSet", ns, name, new { previousReplicas, desiredReplicas = request.Replicas }, ex, ct);
+            throw;
+        }
+    }
+
+    private static async Task<IResult> RestartStatefulSetAsync(
+        string ns,
+        string name,
+        RestartWorkloadRequest? request,
+        HttpContext httpContext,
+        IKubernetesClientFactory k8sFactory,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var user = httpContext.GetRequiredVelaUser();
+        using var client = k8sFactory.CreateForUser(user);
+        var restartedAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+
+        try
+        {
+            var patch = BuildRestartPatch(restartedAt);
+            var updated = await client.AppsV1.PatchNamespacedStatefulSetAsync(patch, name, ns, cancellationToken: ct);
+
+            await WriteMutationAuditAsync(httpContext, user, audit, AuditActions.Restart,
+                "StatefulSet", ns, name, new { restartedAt },
+                "success", StatusCodes.Status200OK, null, ct);
+
+            return Results.Ok(new RestartDeploymentResponse(
+                name,
+                ns,
+                restartedAt,
+                updated.Metadata?.ResourceVersion));
+        }
+        catch (HttpOperationException ex)
+        {
+            await AuditK8sFailureAsync(httpContext, user, audit, AuditActions.Restart,
+                "StatefulSet", ns, name, new { restartedAt }, ex, ct);
+            throw;
+        }
+    }
+
+    private static async Task<IResult> RestartDaemonSetAsync(
+        string ns,
+        string name,
+        RestartWorkloadRequest? request,
+        HttpContext httpContext,
+        IKubernetesClientFactory k8sFactory,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var user = httpContext.GetRequiredVelaUser();
+        using var client = k8sFactory.CreateForUser(user);
+        var restartedAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+
+        try
+        {
+            var patch = BuildRestartPatch(restartedAt);
+            var updated = await client.AppsV1.PatchNamespacedDaemonSetAsync(patch, name, ns, cancellationToken: ct);
+
+            await WriteMutationAuditAsync(httpContext, user, audit, AuditActions.Restart,
+                "DaemonSet", ns, name, new { restartedAt },
+                "success", StatusCodes.Status200OK, null, ct);
+
+            return Results.Ok(new RestartDeploymentResponse(
+                name,
+                ns,
+                restartedAt,
+                updated.Metadata?.ResourceVersion));
+        }
+        catch (HttpOperationException ex)
+        {
+            await AuditK8sFailureAsync(httpContext, user, audit, AuditActions.Restart,
+                "DaemonSet", ns, name, new { restartedAt }, ex, ct);
+            throw;
+        }
+    }
+
+    private static async Task<IResult> TriggerCronJobAsync(
+        string ns,
+        string name,
+        HttpContext httpContext,
+        IKubernetesClientFactory k8sFactory,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var user = httpContext.GetRequiredVelaUser();
+        using var client = k8sFactory.CreateForUser(user);
+
+        try
+        {
+            var cj = await client.BatchV1.ReadNamespacedCronJobAsync(name, ns, cancellationToken: ct);
+            var jobTemplate = cj.Spec?.JobTemplate;
+            if (jobTemplate?.Spec is null)
+            {
+                throw new VelaException(StatusCodes.Status422UnprocessableEntity, "CRONJOB_INVALID",
+                    $"CronJob '{ns}/{name}' does not contain a valid jobTemplate.");
+            }
+
+            var jobName = BuildGeneratedChildName(name, "manual");
+            var jobSpec = KubernetesJson.Deserialize<V1JobSpec>(KubernetesJson.Serialize(jobTemplate.Spec));
+            var jobLabels = jobTemplate.Metadata?.Labels is not null
+                ? new Dictionary<string, string>(jobTemplate.Metadata.Labels, StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+            var jobAnnotations = jobTemplate.Metadata?.Annotations is not null
+                ? new Dictionary<string, string>(jobTemplate.Metadata.Annotations, StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+            jobAnnotations["cronjob.kubernetes.io/instantiate"] = "manual";
+
+            var job = new V1Job
+            {
+                ApiVersion = "batch/v1",
+                Kind = "Job",
+                Metadata = new V1ObjectMeta
+                {
+                    Name = jobName,
+                    NamespaceProperty = ns,
+                    Labels = jobLabels,
+                    Annotations = jobAnnotations,
+                    OwnerReferences =
+                    [
+                        new V1OwnerReference
+                        {
+                            ApiVersion = "batch/v1",
+                            Kind = "CronJob",
+                            Name = name,
+                            Uid = cj.Metadata?.Uid ?? string.Empty,
+                            Controller = true,
+                            BlockOwnerDeletion = true
+                        }
+                    ]
+                },
+                Spec = jobSpec
+            };
+
+            var created = await client.BatchV1.CreateNamespacedJobAsync(job, ns, cancellationToken: ct);
+
+            await WriteMutationAuditAsync(httpContext, user, audit, AuditActions.CronJobTrigger,
+                "CronJob", ns, name, new { createdJob = created.Metadata?.Name ?? jobName },
+                "success", StatusCodes.Status201Created, null, ct);
+
+            return Results.Created($"/api/v1/namespaces/{ns}/jobs/{created.Metadata?.Name ?? jobName}",
+                WorkloadMappers.MapJobSummary(created));
+        }
+        catch (HttpOperationException ex)
+        {
+            await AuditK8sFailureAsync(httpContext, user, audit, AuditActions.CronJobTrigger,
+                "CronJob", ns, name, null, ex, ct);
+            throw;
+        }
+    }
+
+    private static async Task<IResult> SuspendCronJobAsync(
+        string ns,
+        string name,
+        SuspendCronJobRequest request,
+        HttpContext httpContext,
+        IKubernetesClientFactory k8sFactory,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var user = httpContext.GetRequiredVelaUser();
+        using var client = k8sFactory.CreateForUser(user);
+
+        try
+        {
+            var patchPayload = JsonSerializer.Serialize(new { spec = new { suspend = request.Suspend } });
+            var patch = new V1Patch(patchPayload, V1Patch.PatchType.MergePatch);
+            var updated = await client.BatchV1.PatchNamespacedCronJobAsync(patch, name, ns, cancellationToken: ct);
+
+            await WriteMutationAuditAsync(httpContext, user, audit, AuditActions.CronJobSuspend,
+                "CronJob", ns, name, new { suspend = request.Suspend },
+                "success", StatusCodes.Status200OK, null, ct);
+
+            return Results.Ok(new SuspendCronJobResponse(
+                name,
+                ns,
+                updated.Spec?.Suspend ?? request.Suspend,
+                updated.Metadata?.ResourceVersion));
+        }
+        catch (HttpOperationException ex)
+        {
+            await AuditK8sFailureAsync(httpContext, user, audit, AuditActions.CronJobSuspend,
+                "CronJob", ns, name, new { suspend = request.Suspend }, ex, ct);
+            throw;
+        }
+    }
+
+    private static async Task<IResult> RerunJobAsync(
+        string ns,
+        string name,
+        HttpContext httpContext,
+        IKubernetesClientFactory k8sFactory,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var user = httpContext.GetRequiredVelaUser();
+        using var client = k8sFactory.CreateForUser(user);
+
+        try
+        {
+            var sourceJob = await client.BatchV1.ReadNamespacedJobAsync(name, ns, cancellationToken: ct);
+            if (sourceJob.Spec?.Template is null)
+            {
+                throw new VelaException(StatusCodes.Status422UnprocessableEntity, "JOB_INVALID",
+                    $"Job '{ns}/{name}' does not contain a pod template.");
+            }
+
+            var templateClone = KubernetesJson.Deserialize<V1PodTemplateSpec>(
+                KubernetesJson.Serialize(sourceJob.Spec.Template));
+
+            if (templateClone.Metadata?.Labels is not null)
+            {
+                templateClone.Metadata.Labels.Remove("controller-uid");
+                templateClone.Metadata.Labels.Remove("batch.kubernetes.io/controller-uid");
+                templateClone.Metadata.Labels.Remove("job-name");
+                templateClone.Metadata.Labels.Remove("batch.kubernetes.io/job-name");
+            }
+
+            var newJobName = BuildGeneratedChildName(name, "rerun");
+            var newJob = new V1Job
+            {
+                ApiVersion = "batch/v1",
+                Kind = "Job",
+                Metadata = new V1ObjectMeta
+                {
+                    Name = newJobName,
+                    NamespaceProperty = ns,
+                    Annotations = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["vela.local/rerun-of"] = name
+                    }
+                },
+                Spec = new V1JobSpec
+                {
+                    Completions = sourceJob.Spec.Completions,
+                    Parallelism = sourceJob.Spec.Parallelism,
+                    BackoffLimit = sourceJob.Spec.BackoffLimit,
+                    ActiveDeadlineSeconds = sourceJob.Spec.ActiveDeadlineSeconds,
+                    TtlSecondsAfterFinished = sourceJob.Spec.TtlSecondsAfterFinished,
+                    Template = templateClone
+                }
+            };
+
+            var created = await client.BatchV1.CreateNamespacedJobAsync(newJob, ns, cancellationToken: ct);
+
+            await WriteMutationAuditAsync(httpContext, user, audit, AuditActions.JobRerun,
+                "Job", ns, name, new { createdJob = created.Metadata?.Name ?? newJobName },
+                "success", StatusCodes.Status201Created, null, ct);
+
+            return Results.Created($"/api/v1/namespaces/{ns}/jobs/{created.Metadata?.Name ?? newJobName}",
+                WorkloadMappers.MapJobSummary(created));
+        }
+        catch (HttpOperationException ex)
+        {
+            await AuditK8sFailureAsync(httpContext, user, audit, AuditActions.JobRerun,
+                "Job", ns, name, null, ex, ct);
+            throw;
+        }
+    }
+
+    private static V1Patch BuildRestartPatch(string restartedAt)
+    {
+        var patchObj = new
+        {
+            spec = new
+            {
+                template = new
+                {
+                    metadata = new
+                    {
+                        annotations = new Dictionary<string, string>
+                        {
+                            ["kubectl.kubernetes.io/restartedAt"] = restartedAt
+                        }
+                    }
+                }
+            }
+        };
+        return new V1Patch(JsonSerializer.Serialize(patchObj), V1Patch.PatchType.MergePatch);
+    }
+
+    private static string BuildGeneratedChildName(string baseName, string tag)
+    {
+        var suffix = $"-{tag}-{Guid.NewGuid():N}"[..(tag.Length + 8)]; // -<tag>-<6hex>
+        var maxPrefixLen = 63 - suffix.Length;
+        var prefix = baseName.Length > maxPrefixLen ? baseName[..maxPrefixLen] : baseName;
+        prefix = prefix.TrimEnd('-');
+        if (string.IsNullOrEmpty(prefix))
+        {
+            prefix = "job";
+        }
+        return $"{prefix}{suffix}";
+    }
+
+    private static Task<IResult> CreateResourceYamlAsync(
+        YamlCreateRequest request,
+        HttpContext httpContext,
+        YamlApplyService yamlService,
+        CancellationToken ct)
+    {
+        var user = httpContext.GetRequiredVelaUser();
+        return yamlService.CreateAsync(request, httpContext, user, ct);
+    }
+
     private static Task<IResult> ApplyResourceYamlAsync(
         string kind,
         string name,
@@ -313,13 +663,13 @@ public static class WorkloadMutationEndpoints
         IAuditService audit,
         CancellationToken ct)
     {
-        var canonicalKind = SupportedDeleteKinds.FirstOrDefault(k =>
-            string.Equals(k, kind.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (canonicalKind is null)
+        if (!KubernetesResourceRegistry.TryGetByKind(kind, out var descriptor))
         {
             throw new VelaException(StatusCodes.Status400BadRequest, "UNSUPPORTED_KIND",
                 $"Resource kind '{kind}' is not supported.");
         }
+
+        var canonicalKind = descriptor.Kind;
 
         if (!string.IsNullOrWhiteSpace(propagationPolicy) && !ValidPropagationPolicies.Contains(propagationPolicy))
         {
@@ -333,19 +683,11 @@ public static class WorkloadMutationEndpoints
                 "gracePeriodSeconds must be >= 0.");
         }
 
-        var isClusterScoped = canonicalKind is "Namespace" or "Node";
-        string? ns = null;
-        if (!isClusterScoped)
-        {
-            if (string.IsNullOrWhiteSpace(@namespace))
-            {
-                throw new VelaException(StatusCodes.Status400BadRequest, "NAMESPACE_REQUIRED",
-                    $"Query parameter 'namespace' is required for kind '{canonicalKind}'.");
-            }
-            ns = @namespace.Trim();
-        }
+        string? ns = descriptor.IsClusterScoped
+            ? null
+            : KubernetesEndpointHelpers.RequireNamespace(@namespace, canonicalKind);
 
-        if (canonicalKind is "Secret" or "Namespace")
+        if (descriptor.RequiresDeleteConfirmation)
         {
             DeleteResourceBody? body = null;
             if (httpContext.Request.ContentLength is > 0 || httpContext.Request.HasJsonContentType())
@@ -379,32 +721,27 @@ public static class WorkloadMutationEndpoints
 
         try
         {
-            switch (canonicalKind)
+            var concreteClient = (k8s.Kubernetes)client;
+            var baseUri = concreteClient.BaseUri.ToString().TrimEnd('/');
+            var itemPath = descriptor.BuildItemPath(name, ns);
+            using var req = new HttpRequestMessage(HttpMethod.Delete, $"{baseUri}{itemPath}");
+            if (deleteOptions is not null)
             {
-                case "Namespace":
-                    await client.CoreV1.DeleteNamespaceAsync(name, body: deleteOptions, cancellationToken: ct);
-                    break;
-                case "Node":
-                    await client.CoreV1.DeleteNodeAsync(name, body: deleteOptions, cancellationToken: ct);
-                    break;
-                case "Pod":
-                    await client.CoreV1.DeleteNamespacedPodAsync(name, ns!, body: deleteOptions, cancellationToken: ct);
-                    break;
-                case "Deployment":
-                    await client.AppsV1.DeleteNamespacedDeploymentAsync(name, ns!, body: deleteOptions, cancellationToken: ct);
-                    break;
-                case "Service":
-                    await client.CoreV1.DeleteNamespacedServiceAsync(name, ns!, body: deleteOptions, cancellationToken: ct);
-                    break;
-                case "Ingress":
-                    await client.NetworkingV1.DeleteNamespacedIngressAsync(name, ns!, body: deleteOptions, cancellationToken: ct);
-                    break;
-                case "ConfigMap":
-                    await client.CoreV1.DeleteNamespacedConfigMapAsync(name, ns!, body: deleteOptions, cancellationToken: ct);
-                    break;
-                case "Secret":
-                    await client.CoreV1.DeleteNamespacedSecretAsync(name, ns!, body: deleteOptions, cancellationToken: ct);
-                    break;
+                req.Content = new StringContent(KubernetesJson.Serialize(deleteOptions), Encoding.UTF8, "application/json");
+            }
+            if (concreteClient.Credentials is not null)
+            {
+                await concreteClient.Credentials.ProcessHttpRequestAsync(req, ct);
+            }
+
+            using var resp = await concreteClient.HttpClient.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var respBody = await resp.Content.ReadAsStringAsync(ct);
+                throw new HttpOperationException($"Kubernetes DELETE returned {(int)resp.StatusCode}")
+                {
+                    Response = new HttpResponseMessageWrapper(resp, respBody)
+                };
             }
 
             await WriteMutationAuditAsync(httpContext, user, audit, AuditActions.Delete,

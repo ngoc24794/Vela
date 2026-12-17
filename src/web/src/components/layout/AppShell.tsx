@@ -1,25 +1,47 @@
 import * as React from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   Box,
+  Boxes,
+  ChevronDown,
+  ChevronRight,
   ClipboardCheck,
+  Clock,
   Compass,
+  Copy,
+  Database,
   FileCode,
+  FolderTree,
+  Gauge,
   Globe,
+  HardDrive,
   KeyRound,
   Layers,
+  Lock,
   Network,
   Palette,
+  Play,
+  Scale,
   Server,
-  Users
+  Shield,
+  Sliders,
+  UserCheck,
+  Users,
+  Waypoints
 } from "lucide-react";
 import { isMockMode, velaApi } from "@/api/client";
 import { ApiError } from "@/api/http";
 import { reconnectWatchHub } from "@/api/watchHub";
 import { useAppStore } from "@/store/useAppStore";
+import {
+  CreateYamlDialog,
+  isClusterScopedPath,
+  RESOURCE_NAV_ITEMS,
+  type SidebarGroupId
+} from "@/components/k8s";
 import { Button } from "@/components/ui/Button";
 import { Combobox } from "@/components/ui/Combobox";
 import { Dialog, Popover } from "@/components/ui/Overlay";
@@ -75,9 +97,100 @@ export function ThemeToggleButton() {
   );
 }
 
+const SIDEBAR_STORAGE_KEY = "vela.sidebarGroups";
+
+const DEFAULT_SIDEBAR_GROUPS: Record<SidebarGroupId, boolean> = {
+  cluster: true,
+  workloads: true,
+  network: true,
+  configStorage: true,
+  policyScaling: false,
+  accessControl: false,
+  customResources: false,
+  governance: true,
+  system: true
+};
+
+function loadSidebarGroups(): Record<SidebarGroupId, boolean> {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (!raw) return DEFAULT_SIDEBAR_GROUPS;
+    const parsed = JSON.parse(raw) as Partial<Record<SidebarGroupId, boolean>>;
+    return { ...DEFAULT_SIDEBAR_GROUPS, ...parsed };
+  } catch {
+    return DEFAULT_SIDEBAR_GROUPS;
+  }
+}
+
+const NAV_ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
+  nodes: Server,
+  namespaces: FolderTree,
+  events: Activity,
+  deployments: Layers,
+  pods: Box,
+  statefulsets: Database,
+  daemonsets: Layers,
+  replicasets: Copy,
+  jobs: Play,
+  cronjobs: Clock,
+  services: Network,
+  ingresses: Globe,
+  endpoints: Waypoints,
+  endpointslices: Waypoints,
+  networkpolicies: Shield,
+  ingressclasses: Globe,
+  configmaps: FileCode,
+  secrets: KeyRound,
+  pvcs: HardDrive,
+  pvs: HardDrive,
+  storageclasses: Database,
+  hpas: Scale,
+  pdbs: Shield,
+  resourcequotas: Gauge,
+  limitranges: Sliders,
+  serviceaccounts: UserCheck,
+  roles: Lock,
+  rolebindings: Lock,
+  clusterroles: Lock,
+  clusterrolebindings: Lock,
+  priorityclasses: Sliders,
+  leases: Clock,
+  crds: Boxes,
+  audit: ClipboardCheck,
+  users: Users
+};
+
+function SidebarGroup({
+  label,
+  open,
+  onToggle,
+  children
+}: {
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="w-full flex items-center justify-between text-[10.5px] font-bold uppercase tracking-wider text-[var(--fg-dim)] px-2 mb-1 bg-transparent border-0 cursor-pointer hover:text-[var(--fg)]"
+      >
+        <span>{label}</span>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+      {open && <div className="grid gap-0.5">{children}</div>}
+    </div>
+  );
+}
+
 export function AppShell() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const {
     lang,
     toggleLang,
@@ -97,7 +210,40 @@ export function AppShell() {
 
   const [notifOpen, setNotifOpen] = React.useState(false);
   const [cmdQuery, setCmdQuery] = React.useState("");
+  const [createYamlOpen, setCreateYamlOpen] = React.useState(false);
+  const [sidebarGroups, setSidebarGroups] = React.useState<Record<SidebarGroupId, boolean>>(loadSidebarGroups);
   const [manualNsInput, setManualNsInput] = React.useState(activeNs === "ALL" ? "" : activeNs);
+
+  const clusterScoped = isClusterScopedPath(location.pathname);
+
+  React.useEffect(() => {
+    const activeItem = RESOURCE_NAV_ITEMS.find(
+      (it) => it.implemented && (location.pathname === it.to || location.pathname.startsWith(`${it.to}/`))
+    );
+    if (activeItem && !sidebarGroups[activeItem.group]) {
+      setSidebarGroups((prev) => {
+        const next = { ...prev, [activeItem.group]: true };
+        try {
+          window.localStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    }
+  }, [location.pathname]);
+
+  const toggleGroup = (groupId: SidebarGroupId) => {
+    setSidebarGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const nsQuery = useQuery({
     queryKey: ["namespaces"],
@@ -145,20 +291,36 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [cmdOpen, setCmdOpen]);
 
-  const cmdItems = [
-    { label: t("overview"), to: "/" },
-    { label: t("nodes"), to: "/nodes" },
-    { label: t("events"), to: "/events" },
-    { label: t("deployments"), to: "/deployments" },
-    { label: t("pods"), to: "/pods" },
-    { label: t("services"), to: "/services" },
-    { label: t("ingresses"), to: "/ingresses" },
-    { label: t("configmaps"), to: "/configmaps" },
-    { label: t("secrets"), to: "/secrets" },
-    { label: t("auditLog"), to: "/audit" },
-    { label: t("usersAdmin"), to: "/users" },
-    ...(isMockMode() ? [{ label: t("components"), to: "/components" }] : [])
-  ].filter((x) => !cmdQuery || x.label.toLowerCase().includes(cmdQuery.toLowerCase()));
+  type CmdAction =
+    | { id: string; label: string; badge?: string; to: string; aliases?: string[]; onSelect?: undefined }
+    | { id: string; label: string; badge?: string; to?: undefined; aliases?: string[]; onSelect: () => void };
+
+  const allCmdItems: CmdAction[] = [
+    { id: "overview", label: t("overview"), to: "/" },
+    ...RESOURCE_NAV_ITEMS.filter((it) => it.implemented).map((it) => ({
+      id: it.id,
+      label: t(it.labelKey),
+      badge: it.aliases[0],
+      to: it.to,
+      aliases: it.aliases
+    })),
+    {
+      id: "create-yaml",
+      label: t("cmd.createYaml"),
+      badge: "YAML",
+      aliases: ["create", "apply", "yaml", "new"],
+      onSelect: () => setCreateYamlOpen(true)
+    },
+    ...(isMockMode() ? [{ id: "components", label: t("components"), to: "/components" }] : [])
+  ];
+
+  const qLower = cmdQuery.trim().toLowerCase();
+  const cmdItems = allCmdItems.filter(
+    (x) =>
+      !qLower ||
+      x.label.toLowerCase().includes(qLower) ||
+      x.aliases?.some((a) => a.toLowerCase().includes(qLower))
+  );
 
   const navLink = (to: string, label: string, Icon: React.ComponentType<{ size?: number; className?: string }>, count?: number, end = false) => (
     <NavLink
@@ -198,50 +360,68 @@ export function AppShell() {
               <span>Vela</span>
             </div>
             {nsForbidden ? (
-              <form
-                className="flex items-center gap-1.5"
-                title={t("errors.NAMESPACES_RESTRICTED")}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const next = manualNsInput.trim();
-                  setActiveNs(next || "ALL");
-                }}
+              <div
+                className={cn("flex items-center gap-1.5", clusterScoped && "opacity-50 pointer-events-none select-none")}
+                title={clusterScoped ? t("common.clusterScopedHint") : t("errors.NAMESPACES_RESTRICTED")}
+                aria-disabled={clusterScoped}
               >
-                <Input
-                  id="nsManualInput"
-                  value={manualNsInput}
-                  onChange={(e) => setManualNsInput(e.target.value)}
-                  placeholder={t("common.manualNamespace")}
-                  aria-label={t("errors.NAMESPACES_RESTRICTED")}
-                  className="!h-[30px] !w-[150px] mono text-[12px]"
-                />
-                <Button size="sm" type="submit">
-                  {t("common.applyNamespace")}
-                </Button>
-                {activeNs !== "ALL" && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setManualNsInput("");
-                      setActiveNs("ALL");
-                    }}
-                  >
-                    ALL
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const next = manualNsInput.trim();
+                    setActiveNs(next || "ALL");
+                  }}
+                >
+                  <Input
+                    id="nsManualInput"
+                    value={manualNsInput}
+                    onChange={(e) => setManualNsInput(e.target.value)}
+                    placeholder={t("common.manualNamespace")}
+                    aria-label={t("errors.NAMESPACES_RESTRICTED")}
+                    disabled={clusterScoped}
+                    className="!h-[30px] !w-[150px] mono text-[12px]"
+                  />
+                  <Button size="sm" type="submit" disabled={clusterScoped}>
+                    {t("common.applyNamespace")}
                   </Button>
-                )}
-              </form>
+                  {activeNs !== "ALL" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={clusterScoped}
+                      onClick={() => {
+                        setManualNsInput("");
+                        setActiveNs("ALL");
+                      }}
+                    >
+                      ALL
+                    </Button>
+                  )}
+                </form>
+              </div>
             ) : (
-              <Combobox
-                id="nsCombo"
-                value={activeNs}
-                onChange={setActiveNs}
-                options={[
-                  { value: "ALL", label: t("allNamespaces") },
-                  ...namespaces.map((n) => ({ value: n, label: n }))
-                ]}
-                ariaLabel="Namespace"
-              />
+              <div
+                className={cn("flex items-center gap-2", clusterScoped && "opacity-50 pointer-events-none select-none")}
+                title={clusterScoped ? t("common.clusterScopedHint") : undefined}
+                aria-disabled={clusterScoped}
+              >
+                <Combobox
+                  id="nsCombo"
+                  value={activeNs}
+                  onChange={setActiveNs}
+                  options={[
+                    { value: "ALL", label: t("allNamespaces") },
+                    ...namespaces.map((n) => ({ value: n, label: n }))
+                  ]}
+                  ariaLabel="Namespace"
+                />
+              </div>
+            )}
+            {clusterScoped && (
+              <Badge tone="neu" title={t("common.clusterScopedHint")}>
+                {t("common.clusterScoped")}
+              </Badge>
             )}
           </div>
 
@@ -259,6 +439,15 @@ export function AppShell() {
           </button>
 
           <div className="flex items-center gap-2">
+            <Button
+              id="btnCreateYaml"
+              size="sm"
+              variant="primary"
+              title={t("yaml.createTitle")}
+              onClick={() => setCreateYamlOpen(true)}
+            >
+              {t("common.createYaml")}
+            </Button>
             <Popover
               open={notifOpen}
               onOpenChange={setNotifOpen}
@@ -315,36 +504,60 @@ export function AppShell() {
 
         <nav className="sidebar" aria-label="Primary">
           <div>{navLink("/", t("overview"), Compass, undefined, true)}</div>
-          <div>
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fg-dim)] px-2 mb-1">{t("navCluster")}</div>
-            {navLink("/nodes", t("nodes"), Server, overview?.nodes.accessible ? overview.nodes.total : undefined)}
-            {navLink("/events", t("events"), Activity, overview?.events.accessible ? overview.events.warningCount : undefined)}
-          </div>
-          <div>
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fg-dim)] px-2 mb-1">{t("navWorkloads")}</div>
-            {navLink("/deployments", t("deployments"), Layers, overview?.deployments.accessible ? overview.deployments.total : undefined)}
-            {navLink("/pods", t("pods"), Box, overview?.pods.accessible ? overview.pods.total : undefined)}
-          </div>
-          <div>
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fg-dim)] px-2 mb-1">{t("navNetwork")}</div>
-            {navLink("/services", t("services"), Network)}
-            {navLink("/ingresses", t("ingresses"), Globe)}
-          </div>
-          <div>
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fg-dim)] px-2 mb-1">{t("navConfig")}</div>
-            {navLink("/configmaps", t("configmaps"), FileCode, isMockMode() ? configmaps.length : undefined)}
-            {navLink("/secrets", t("secrets"), KeyRound, isMockMode() ? secrets.length : undefined)}
-          </div>
-          <div>
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fg-dim)] px-2 mb-1">{t("navGovernance")}</div>
-            {navLink("/audit", t("auditLog"), ClipboardCheck)}
-            {navLink("/users", t("usersAdmin"), Users)}
-          </div>
+          {(
+            [
+              { id: "cluster", labelKey: "navCluster" },
+              { id: "workloads", labelKey: "navWorkloads" },
+              { id: "network", labelKey: "navNetwork" },
+              { id: "configStorage", labelKey: "navConfigStorage" },
+              { id: "policyScaling", labelKey: "navPolicyScaling" },
+              { id: "accessControl", labelKey: "navAccessControl" },
+              { id: "customResources", labelKey: "navCustomResources" },
+              { id: "governance", labelKey: "navGovernance" }
+            ] as { id: SidebarGroupId; labelKey: string }[]
+          ).map((grp) => {
+            const items = RESOURCE_NAV_ITEMS.filter((it) => it.group === grp.id && it.implemented);
+            if (items.length === 0) return null;
+            return (
+              <SidebarGroup
+                key={grp.id}
+                label={t(grp.labelKey)}
+                open={sidebarGroups[grp.id]}
+                onToggle={() => toggleGroup(grp.id)}
+              >
+                {items.map((it) => {
+                  const Icon = NAV_ICON_MAP[it.id] || Box;
+                  const count =
+                    it.id === "nodes" && overview?.nodes.accessible
+                      ? overview.nodes.total
+                      : it.id === "events" && overview?.events.accessible
+                        ? overview.events.warningCount
+                        : it.id === "deployments" && overview?.deployments.accessible
+                          ? overview.deployments.total
+                          : it.id === "pods" && overview?.pods.accessible
+                            ? overview.pods.total
+                            : it.id === "configmaps" && isMockMode()
+                              ? configmaps.length
+                              : it.id === "secrets" && isMockMode()
+                                ? secrets.length
+                                : undefined;
+                  return (
+                    <React.Fragment key={it.id}>
+                      {navLink(it.to, t(it.labelKey), Icon, count)}
+                    </React.Fragment>
+                  );
+                })}
+              </SidebarGroup>
+            );
+          })}
           {isMockMode() && (
-            <div>
-              <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fg-dim)] px-2 mb-1">{t("navSystem")}</div>
+            <SidebarGroup
+              label={t("navSystem")}
+              open={sidebarGroups.system}
+              onToggle={() => toggleGroup("system")}
+            >
               {navLink("/components", t("components"), Palette)}
-            </div>
+            </SidebarGroup>
           )}
         </nav>
 
@@ -386,25 +599,37 @@ export function AppShell() {
           autoFocus
           value={cmdQuery}
           onChange={(e) => setCmdQuery(e.target.value)}
-          placeholder="Fuzzy search screens..."
+          placeholder={t("cmd.placeholder")}
           className="mb-2"
         />
         <div className="grid gap-1 max-h-[300px] overflow-y-auto">
-          {cmdItems.map((it) => (
-            <button
-              key={it.to}
-              type="button"
-              onClick={() => {
-                setCmdOpen(false);
-                navigate(it.to);
-              }}
-              className="px-2.5 py-2 rounded-lg text-left text-[13px] text-[var(--fg)] bg-transparent border-0 cursor-pointer hover:bg-[var(--btn-sec-bg-hover)]"
-            >
-              {it.label}
-            </button>
-          ))}
+          {cmdItems.length > 0 ? (
+            cmdItems.map((it) => (
+              <button
+                key={it.id}
+                type="button"
+                onClick={() => {
+                  setCmdOpen(false);
+                  if (it.to) navigate(it.to);
+                  else it.onSelect?.();
+                }}
+                className="flex items-center justify-between px-2.5 py-2 rounded-lg text-left text-[13px] text-[var(--fg)] bg-transparent border-0 cursor-pointer hover:bg-[var(--btn-sec-bg-hover)]"
+              >
+                <span>{it.label}</span>
+                {it.badge && (
+                  <kbd className="mono text-[10.5px] px-1.5 py-0.5 rounded border border-[var(--border)] text-[var(--fg-muted)]">
+                    {it.badge}
+                  </kbd>
+                )}
+              </button>
+            ))
+          ) : (
+            <div className="p-4 text-center text-[12.5px] text-[var(--fg-muted)]">{t("cmd.noMatches")}</div>
+          )}
         </div>
       </Dialog>
+
+      <CreateYamlDialog open={createYamlOpen} onClose={() => setCreateYamlOpen(false)} />
 
       <ToastStack />
     </>

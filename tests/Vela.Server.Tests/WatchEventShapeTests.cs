@@ -111,7 +111,7 @@ public sealed class WatchEventShapeTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Watch_Rejects_Secret_And_ConfigMap()
+    public async Task Watch_Rejects_Unsupported_Kind_And_Allows_Secret()
     {
         var cookie = await LoginAndGetCookieAsync();
         await using var hub = new HubConnectionBuilder()
@@ -124,8 +124,12 @@ public sealed class WatchEventShapeTests : IAsyncLifetime
             .Build();
 
         await hub.StartAsync();
-        var ex = await Assert.ThrowsAsync<HubException>(() => hub.InvokeAsync<string>("Subscribe", "Secret", "prod", null, null));
+        var ex = await Assert.ThrowsAsync<HubException>(() => hub.InvokeAsync<string>("Subscribe", "UnknownKind", "prod", null, null));
         Assert.Contains("UNSUPPORTED_KIND", ex.Message);
+
+        var secretSubId = await hub.InvokeAsync<string>("Subscribe", "Secret", "prod", null, null);
+        Assert.False(string.IsNullOrWhiteSpace(secretSubId));
+        await hub.InvokeAsync("Unsubscribe", secretSubId);
     }
 
     private async Task<string> LoginAndGetCookieAsync()

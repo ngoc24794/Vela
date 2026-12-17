@@ -299,7 +299,7 @@ public static class ConfigMapEndpoints
         return (data, binaryData, keySizes, totalBytes);
     }
 
-    private static ConfigMapSummaryDto MapSummary(V1ConfigMap cm)
+    internal static ConfigMapSummaryDto MapSummary(V1ConfigMap cm)
     {
         var (keySizes, total) = ComputeSizes(cm);
         var keys = keySizes.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();

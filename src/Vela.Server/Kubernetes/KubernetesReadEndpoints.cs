@@ -17,6 +17,7 @@ public static class KubernetesReadEndpoints
 
         api.MapGet("/overview", GetOverviewAsync);
         api.MapGet("/namespaces", ListNamespacesAsync);
+        api.MapGet("/namespaces/{name}", GetNamespaceAsync);
         api.MapGet("/nodes", ListNodesAsync);
         api.MapGet("/nodes/{name}", GetNodeAsync);
         api.MapGet("/events", ListEventsAsync);
@@ -61,6 +62,32 @@ public static class KubernetesReadEndpoints
             items = list.Items.Select(KubernetesMappers.MapNamespace),
             continueToken = list.Metadata?.ContinueProperty,
             resourceVersion = list.Metadata?.ResourceVersion
+        });
+    }
+
+    private static async Task<IResult> GetNamespaceAsync(
+        string name,
+        HttpContext httpContext,
+        IKubernetesClientFactory k8sFactory,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var user = httpContext.GetRequiredVelaUser();
+        using var client = k8sFactory.CreateForUser(user);
+        var ns = await ExecuteReadAsync(
+            () => client.CoreV1.ReadNamespaceAsync(name, cancellationToken: ct),
+            httpContext, user, audit, "Namespace", null, name, ct);
+
+        return Results.Ok(new
+        {
+            name = ns.Metadata?.Name ?? string.Empty,
+            uid = ns.Metadata?.Uid,
+            resourceVersion = ns.Metadata?.ResourceVersion,
+            creationTimestamp = ns.Metadata?.CreationTimestamp,
+            status = ns.Status?.Phase ?? "Active",
+            labels = ns.Metadata?.Labels ?? new Dictionary<string, string>(),
+            annotations = ns.Metadata?.Annotations ?? new Dictionary<string, string>(),
+            finalizers = ns.Spec?.Finalizers ?? []
         });
     }
 
@@ -475,57 +502,87 @@ public static class KubernetesReadEndpoints
         CancellationToken ct)
     {
         var user = httpContext.GetRequiredVelaUser();
-        var normalizedKind = kind.Trim().ToLowerInvariant();
-
-        string RequireNs()
+        if (!KubernetesResourceRegistry.TryGetByKind(kind, out var descriptor))
         {
-            if (string.IsNullOrWhiteSpace(@namespace))
-            {
-                throw new VelaException(StatusCodes.Status400BadRequest, "NAMESPACE_REQUIRED",
-                    $"Query parameter 'namespace' is required for kind '{kind}'.");
-            }
-            return @namespace.Trim();
+            throw new VelaException(StatusCodes.Status400BadRequest, "UNSUPPORTED_KIND", $"Unsupported resource kind '{kind}'.");
         }
 
-        using var client = k8sFactory.CreateForUser(user);
-        (string Yaml, string? ResourceVersion, long? Generation, string? Ns) result = normalizedKind switch
-        {
-            "namespace" => await FetchYamlAsync(() => client.CoreV1.ReadNamespaceAsync(name, cancellationToken: ct), "Namespace", null),
-            "node" => await FetchYamlAsync(() => client.CoreV1.ReadNodeAsync(name, cancellationToken: ct), "Node", null),
-            "pod" => await FetchYamlAsync(() => client.CoreV1.ReadNamespacedPodAsync(name, RequireNs(), cancellationToken: ct), "Pod", RequireNs()),
-            "deployment" => await FetchYamlAsync(() => client.AppsV1.ReadNamespacedDeploymentAsync(name, RequireNs(), cancellationToken: ct), "Deployment", RequireNs()),
-            "service" => await FetchYamlAsync(() => client.CoreV1.ReadNamespacedServiceAsync(name, RequireNs(), cancellationToken: ct), "Service", RequireNs()),
-            "ingress" => await FetchYamlAsync(() => client.NetworkingV1.ReadNamespacedIngressAsync(name, RequireNs(), cancellationToken: ct), "Ingress", RequireNs()),
-            "configmap" => await FetchYamlAsync(() => client.CoreV1.ReadNamespacedConfigMapAsync(name, RequireNs(), cancellationToken: ct), "ConfigMap", RequireNs()),
-            "secret" => await FetchMaskedSecretYamlAsync(RequireNs()),
-            _ => throw new VelaException(StatusCodes.Status400BadRequest, "UNSUPPORTED_KIND", $"Unsupported resource kind '{kind}'.")
-        };
+        var normalizedKind = descriptor.Kind.ToLowerInvariant();
+        string? nsVal = descriptor.IsClusterScoped
+            ? null
+            : KubernetesEndpointHelpers.RequireNamespace(@namespace, descriptor.Kind);
 
+        using var client = k8sFactory.CreateForUser(user);
+        if (string.Equals(descriptor.Kind, "Secret", StringComparison.Ordinal))
+        {
+            var secret = await ExecuteReadAsync(
+                () => client.CoreV1.ReadNamespacedSecretAsync(name, nsVal!, cancellationToken: ct),
+                httpContext, user, audit, "Secret", nsVal, name, ct);
+            var masked = Vela.Server.Mutations.YamlApplyService.MaskSecretCopy(secret);
+            return Results.Ok(new
+            {
+                kind = normalizedKind,
+                name,
+                @namespace = nsVal,
+                resourceVersion = secret.Metadata?.ResourceVersion,
+                generation = secret.Metadata?.Generation,
+                yaml = KubernetesMappingHelpers.SerializeWithoutManagedFields(masked)
+            });
+        }
+
+        var itemPath = descriptor.BuildItemPath(name, nsVal);
+        var rawJson = await ExecuteReadAsync(
+            async () =>
+            {
+                var concreteClient = (k8s.Kubernetes)client;
+                var baseUri = concreteClient.BaseUri.ToString().TrimEnd('/');
+                using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUri}{itemPath}");
+                if (concreteClient.Credentials is not null)
+                {
+                    await concreteClient.Credentials.ProcessHttpRequestAsync(req, ct);
+                }
+
+                using var resp = await concreteClient.HttpClient.SendAsync(req, ct);
+                var body = await resp.Content.ReadAsStringAsync(ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    throw new HttpOperationException($"Kubernetes GET returned {(int)resp.StatusCode}")
+                    {
+                        Response = new HttpResponseMessageWrapper(resp, body)
+                    };
+                }
+
+                return body;
+            },
+            httpContext, user, audit, descriptor.Kind, nsVal, name, ct);
+
+        string? resourceVersion = null;
+        long? generation = null;
+        using (var doc = System.Text.Json.JsonDocument.Parse(rawJson))
+        {
+            if (doc.RootElement.TryGetProperty("metadata", out var meta))
+            {
+                if (meta.TryGetProperty("resourceVersion", out var rvEl) && rvEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    resourceVersion = rvEl.GetString();
+                }
+                if (meta.TryGetProperty("generation", out var genEl) && genEl.TryGetInt64(out var genVal))
+                {
+                    generation = genVal;
+                }
+            }
+        }
+
+        var yaml = KubernetesMappingHelpers.SerializeRawJsonWithoutManagedFields(rawJson);
         return Results.Ok(new
         {
             kind = normalizedKind,
             name,
-            @namespace = result.Ns,
-            resourceVersion = result.ResourceVersion,
-            generation = result.Generation,
-            yaml = result.Yaml
+            @namespace = nsVal,
+            resourceVersion,
+            generation,
+            yaml
         });
-
-        async Task<(string Yaml, string? ResourceVersion, long? Generation, string? Ns)> FetchMaskedSecretYamlAsync(string nsVal)
-        {
-            var secret = await ExecuteReadAsync(
-                () => client.CoreV1.ReadNamespacedSecretAsync(name, nsVal, cancellationToken: ct),
-                httpContext, user, audit, "Secret", nsVal, name, ct);
-            var masked = Vela.Server.Mutations.YamlApplyService.MaskSecretCopy(secret);
-            return (KubernetesMappers.SerializeWithoutManagedFields(masked), secret.Metadata?.ResourceVersion, secret.Metadata?.Generation, nsVal);
-        }
-
-        async Task<(string Yaml, string? ResourceVersion, long? Generation, string? Ns)> FetchYamlAsync<T>(
-            Func<Task<T>> call, string canonicalKind, string? nsVal) where T : IMetadata<V1ObjectMeta>
-        {
-            var obj = await ExecuteReadAsync(call, httpContext, user, audit, canonicalKind, nsVal, name, ct);
-            return (KubernetesMappers.SerializeWithoutManagedFields(obj), obj.Metadata?.ResourceVersion, obj.Metadata?.Generation, nsVal);
-        }
     }
 
     private static async Task<IResult> GetOverviewAsync(
@@ -720,9 +777,9 @@ public static class KubernetesReadEndpoints
         });
     }
 
-    private static int ClampLimit(int? limit) => Math.Clamp(limit ?? 250, 1, 500);
+    private static int ClampLimit(int? limit) => KubernetesEndpointHelpers.ClampLimit(limit);
 
-    private static async Task<T> ExecuteReadAsync<T>(
+    private static Task<T> ExecuteReadAsync<T>(
         Func<Task<T>> call,
         HttpContext httpContext,
         VelaUserContext user,
@@ -730,33 +787,10 @@ public static class KubernetesReadEndpoints
         string kind,
         string? ns,
         string? name,
-        CancellationToken ct)
-    {
-        try
-        {
-            return await call();
-        }
-        catch (HttpOperationException ex) when (ex.Response?.StatusCode == HttpStatusCode.Forbidden)
-        {
-            await audit.AppendAsync(new AuditEntryRequest(
-                user.UserId, user.Username, user.K8sGroups, AuditActions.ReadDenied,
-                kind, ns, name, null, "denied", 403, "Kubernetes RBAC denied.",
-                httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
-            throw;
-        }
-    }
+        CancellationToken ct) =>
+        KubernetesEndpointHelpers.ExecuteReadAsync(call, httpContext, user, audit, kind, ns, name, ct);
 
-    private static async Task<(bool Accessible, bool Denied, T? Data)> TryReadSectionAsync<T>(
-        Func<Task<T>> call) where T : class
-    {
-        try
-        {
-            var data = await call();
-            return (true, false, data);
-        }
-        catch (HttpOperationException ex) when (ex.Response?.StatusCode == HttpStatusCode.Forbidden)
-        {
-            return (false, true, null);
-        }
-    }
+    private static Task<(bool Accessible, bool Denied, T? Data)> TryReadSectionAsync<T>(
+        Func<Task<T>> call) where T : class =>
+        KubernetesEndpointHelpers.TryReadSectionAsync(call);
 }

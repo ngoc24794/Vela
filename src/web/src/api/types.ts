@@ -363,6 +363,15 @@ export interface YamlApplyResult {
   dryRun?: boolean;
 }
 
+export interface YamlCreateResult {
+  kind: string;
+  name: string;
+  namespace?: string;
+  resourceVersion?: string;
+  dryRun?: boolean;
+  yaml?: string;
+}
+
 export interface EventItem {
   id: string;
   exactTime: string;
