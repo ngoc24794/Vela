@@ -1,13 +1,15 @@
 import * as React from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { velaApi } from "@/api/client";
 import { mapIngressDto, mapServiceDto } from "@/api/k8sMappers";
 import { useWatchResource } from "@/api/useWatchResource";
 import { useAppStore } from "@/store/useAppStore";
+import { ResourceLink } from "@/components/k8s";
 import { Badge, Chip } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { DataTable, TableFooter, TableToolbar } from "@/components/ui/DataTable";
 import { ResourceErrorState, TableLoadingState } from "@/components/ui/ResourceState";
 import { EmptyState, Skeleton } from "@/components/ui/Skeleton";
@@ -15,6 +17,7 @@ import { Tabs } from "@/components/ui/Tabs";
 import { CertManagerIssueDialog } from "@/components/widgets/CertManagerIssueDialog";
 import { TlsRenewDialog } from "@/components/widgets/TlsRenewDialog";
 import { YamlEditorPanel } from "@/components/widgets/YamlEditorPanel";
+import { formatApiErrorMessage } from "@/lib/k8sValidation";
 
 export function ServicesPage() {
   const { t } = useTranslation();
@@ -131,9 +134,11 @@ export function ServicesPage() {
 }
 
 export function ServiceDetailPage() {
+  const { t } = useTranslation();
   const { ns, name } = useParams();
   const navigate = useNavigate();
-  const { activeNs } = useAppStore();
+  const queryClient = useQueryClient();
+  const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
 
   const svcQuery = useQuery({
@@ -149,6 +154,8 @@ export function ServiceDetailPage() {
     retry: false
   });
   const [tab, setTab] = React.useState("overview");
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
 
   if (svcQuery.isLoading) {
     return (
@@ -178,9 +185,14 @@ export function ServiceDetailPage() {
         </button>{" "}
         / <span className="mono">{svcNs}</span> / <span className="mono">{svcName}</span>
       </div>
-      <div className="flex items-center gap-2.5 mb-2 shrink-0">
-        <h1 className="text-[21px] font-bold mono">{svc.name}</h1>
-        <Badge tone="ok">{svc.type}</Badge>
+      <div className="flex items-center justify-between gap-2.5 mb-2 shrink-0 flex-wrap">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-[21px] font-bold mono">{svc.name}</h1>
+          <Badge tone="ok">{svc.type}</Badge>
+        </div>
+        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+          {t("common.delete")}
+        </Button>
       </div>
       <Tabs
         value={tab}
@@ -269,6 +281,28 @@ export function ServiceDetailPage() {
           />
         )}
       </div>
+
+      <ConfirmDeleteDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        kind="Service"
+        namespace={svcNs}
+        name={svcName}
+        busy={busy}
+        onConfirm={async () => {
+          setBusy(true);
+          try {
+            await velaApi.deleteResource("service", svcName, svcNs);
+            addToast(t("mutations.deleted", { name: svcName }));
+            void queryClient.invalidateQueries({ queryKey: ["services"] });
+            navigate("/services");
+          } catch (err) {
+            addToast(formatApiErrorMessage(err), undefined, "err");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }
@@ -391,7 +425,8 @@ export function IngressDetailPage() {
   const { t } = useTranslation();
   const { ns, name } = useParams();
   const navigate = useNavigate();
-  const { activeNs } = useAppStore();
+  const queryClient = useQueryClient();
+  const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
 
   const ingQuery = useQuery({
@@ -429,6 +464,8 @@ export function IngressDetailPage() {
   const [tab, setTab] = React.useState("overview");
   const [renewOpen, setRenewOpen] = React.useState(false);
   const [cmOpen, setCmOpen] = React.useState(false);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
 
   if (ingQuery.isLoading) {
     return (
@@ -464,10 +501,15 @@ export function IngressDetailPage() {
         </button>{" "}
         / <span className="mono">{ingNs}</span> / <span className="mono">{ingName}</span>
       </div>
-      <div className="flex items-center gap-2.5 mb-2 shrink-0">
-        <h1 className="text-[21px] font-bold mono">{ingName}</h1>
-        <Badge tone="neu">{ing.className}</Badge>
-        {ing.tlsSecret !== "-" && <Badge tone="ok">TLS: {ing.tlsSecret}</Badge>}
+      <div className="flex items-center justify-between gap-2.5 mb-2 shrink-0 flex-wrap">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-[21px] font-bold mono">{ingName}</h1>
+          <Badge tone="neu">{ing.className}</Badge>
+          {ing.tlsSecret !== "-" && <Badge tone="ok">TLS: {ing.tlsSecret}</Badge>}
+        </div>
+        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+          {t("common.delete")}
+        </Button>
       </div>
       <Tabs
         value={tab}
@@ -489,12 +531,22 @@ export function IngressDetailPage() {
                 </div>
                 <div>
                   <div className="text-[11px] uppercase text-[var(--fg-dim)]">Ingress Class</div>
-                  <div className="mono font-semibold">{ing.className || "-"}</div>
+                  <div className="mono font-semibold">
+                    {ing.className && ing.className !== "-" ? (
+                      <ResourceLink kind="IngressClass" name={ing.className} />
+                    ) : (
+                      "-"
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[11px] uppercase text-[var(--fg-dim)]">TLS</div>
                   <div className="mono font-semibold flex items-center gap-1.5 flex-wrap">
-                    {ing.tlsSecret && ing.tlsSecret !== "-" ? <Badge tone="ok">{ing.tlsSecret}</Badge> : "HTTP only"}
+                    {ing.tlsSecret && ing.tlsSecret !== "-" ? (
+                      <ResourceLink kind="Secret" name={ing.tlsSecret} namespace={ingNs} />
+                    ) : (
+                      "HTTP only"
+                    )}
                     {ing.tlsSecret && ing.tlsSecret !== "-" && (
                       <Button size="sm" onClick={() => setRenewOpen(true)}>
                         {t("tls.renewAction")}
@@ -522,8 +574,10 @@ export function IngressDetailPage() {
                       <strong>{r.host}</strong>
                       {r.path} ({r.pathType})
                     </span>
-                    <span className="text-[var(--accent)]">
-                      → {r.service}:{r.port}
+                    <span className="text-[var(--accent)] flex items-center gap-1">
+                      <span>→</span>
+                      <ResourceLink kind="Service" name={r.service} namespace={ingNs} />
+                      <span>:{r.port}</span>
                     </span>
                   </div>
                 ))}
@@ -564,6 +618,27 @@ export function IngressDetailPage() {
         issuers={cmIssuers}
         ingresses={ingListQuery.data?.items || [ing]}
         onIssued={() => void ingQuery.refetch()}
+      />
+      <ConfirmDeleteDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        kind="Ingress"
+        namespace={ingNs}
+        name={ingName}
+        busy={busy}
+        onConfirm={async () => {
+          setBusy(true);
+          try {
+            await velaApi.deleteResource("ingress", ingName, ingNs);
+            addToast(t("mutations.deleted", { name: ingName }));
+            void queryClient.invalidateQueries({ queryKey: ["ingresses"] });
+            navigate("/ingresses");
+          } catch (err) {
+            addToast(formatApiErrorMessage(err), undefined, "err");
+          } finally {
+            setBusy(false);
+          }
+        }}
       />
     </div>
   );

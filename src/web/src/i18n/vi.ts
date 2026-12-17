@@ -460,5 +460,34 @@ export const vi = {
     reranJob: "Đã tạo Job chạy lại {{name}}",
     noMatchingPods: "Không có Pod liên kết nào",
     noActiveJobs: "Không có Job nào đang chạy"
+  },
+  storage: {
+    volume: "Volume",
+    capacityRequested: "Dung lượng / Yêu cầu",
+    accessModes: "Chế độ truy cập",
+    storageClass: "StorageClass",
+    reclaimPolicy: "Chính sách thu hồi",
+    claim: "Claim",
+    provisioner: "Provisioner",
+    bindingMode: "Chế độ gắn Volume",
+    allowExpansion: "Cho phép mở rộng",
+    defaultBadge: "Mặc định",
+    parameters: "Tham số",
+    mountOptions: "Tùy chọn Mount",
+    volumeMode: "Chế độ Volume"
+  },
+  networkExt: {
+    podSelector: "Pod Selector",
+    policyTypes: "Loại chính sách",
+    rulesCount: "Ingress / Egress",
+    ingressRules: "Luật Ingress",
+    egressRules: "Luật Egress",
+    controller: "Controller",
+    readyNotReady: "Sẵn sàng / Chưa sẵn sàng",
+    ports: "Cổng",
+    addressType: "Loại địa chỉ",
+    subsets: "Subsets",
+    endpoints: "Endpoints",
+    target: "Đích"
   }
 };

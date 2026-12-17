@@ -21,6 +21,24 @@ import {
 } from "@/pages/WorkloadControllersPage";
 import { CronJobDetailPage, CronJobsPage, JobDetailPage, JobsPage } from "@/pages/JobsPages";
 import { IngressDetailPage, IngressesPage, ServiceDetailPage, ServicesPage } from "@/pages/NetworkPages";
+import {
+  EndpointSliceDetailPage,
+  EndpointSlicesPage,
+  EndpointsDetailPage,
+  EndpointsPage,
+  IngressClassDetailPage,
+  IngressClassesPage,
+  NetworkPoliciesPage,
+  NetworkPolicyDetailPage
+} from "@/pages/NetworkExtensionsPage";
+import {
+  PvDetailPage,
+  PvcDetailPage,
+  PvcsPage,
+  PvsPage,
+  StorageClassDetailPage,
+  StorageClassesPage
+} from "@/pages/StoragePages";
 import { ConfigDetailPage, ConfigMapsPage, SecretsPage } from "@/pages/ConfigPages";
 import { AuditPage, UsersPage } from "@/pages/GovernancePages";
 import { ComponentsPage } from "@/pages/ComponentsPage";
@@ -123,6 +141,24 @@ export function App() {
                 <Route path="/ingresses" element={<IngressesPage />} />
                 <Route path="/ingresses/:ns/:name" element={<IngressDetailPage />} />
                 <Route path="/ingresses/:name" element={<IngressDetailPage />} />
+                <Route path="/endpoints" element={<EndpointsPage />} />
+                <Route path="/endpoints/:ns/:name" element={<EndpointsDetailPage />} />
+                <Route path="/endpoints/:name" element={<EndpointsDetailPage />} />
+                <Route path="/endpointslices" element={<EndpointSlicesPage />} />
+                <Route path="/endpointslices/:ns/:name" element={<EndpointSliceDetailPage />} />
+                <Route path="/endpointslices/:name" element={<EndpointSliceDetailPage />} />
+                <Route path="/networkpolicies" element={<NetworkPoliciesPage />} />
+                <Route path="/networkpolicies/:ns/:name" element={<NetworkPolicyDetailPage />} />
+                <Route path="/networkpolicies/:name" element={<NetworkPolicyDetailPage />} />
+                <Route path="/ingressclasses" element={<IngressClassesPage />} />
+                <Route path="/ingressclasses/:name" element={<IngressClassDetailPage />} />
+                <Route path="/pvcs" element={<PvcsPage />} />
+                <Route path="/pvcs/:ns/:name" element={<PvcDetailPage />} />
+                <Route path="/pvcs/:name" element={<PvcDetailPage />} />
+                <Route path="/pvs" element={<PvsPage />} />
+                <Route path="/pvs/:name" element={<PvDetailPage />} />
+                <Route path="/storageclasses" element={<StorageClassesPage />} />
+                <Route path="/storageclasses/:name" element={<StorageClassDetailPage />} />
                 <Route path="/configmaps" element={<ConfigMapsPage />} />
                 <Route path="/configmaps/:ns/:name" element={<ConfigDetailPage isSecret={false} />} />
                 <Route path="/configmaps/:name" element={<ConfigDetailPage isSecret={false} />} />

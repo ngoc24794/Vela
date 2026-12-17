@@ -1,5 +1,7 @@
 using System.Net;
+using k8s;
 using k8s.Autorest;
+using k8s.Models;
 using Vela.Server.Audit;
 using Vela.Server.Auth;
 using Vela.Server.Errors;
@@ -69,5 +71,26 @@ public static class KubernetesEndpointHelpers
         {
             return (false, true, null);
         }
+    }
+
+    public static IEnumerable<T> FilterAndSort<T>(
+        IEnumerable<T> source,
+        string? q,
+        string? sort) where T : IKubernetesObject<V1ObjectMeta>
+    {
+        var filtered = source;
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim();
+            filtered = filtered.Where(item =>
+                item.Metadata?.Name?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false);
+        }
+
+        return sort?.ToLowerInvariant() switch
+        {
+            "name_desc" => filtered.OrderByDescending(item => item.Metadata?.Name),
+            "created_desc" => filtered.OrderByDescending(item => item.Metadata?.CreationTimestamp),
+            _ => filtered.OrderBy(item => item.Metadata?.Name)
+        };
     }
 }

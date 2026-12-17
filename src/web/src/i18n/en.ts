@@ -460,5 +460,34 @@ export const en = {
     reranJob: "Created rerun Job {{name}}",
     noMatchingPods: "No matching pods found",
     noActiveJobs: "No active jobs"
+  },
+  storage: {
+    volume: "Volume",
+    capacityRequested: "Capacity / Requested",
+    accessModes: "Access Modes",
+    storageClass: "StorageClass",
+    reclaimPolicy: "Reclaim Policy",
+    claim: "Claim",
+    provisioner: "Provisioner",
+    bindingMode: "Volume Binding Mode",
+    allowExpansion: "Allow Expansion",
+    defaultBadge: "Default",
+    parameters: "Parameters",
+    mountOptions: "Mount Options",
+    volumeMode: "Volume Mode"
+  },
+  networkExt: {
+    podSelector: "Pod Selector",
+    policyTypes: "Policy Types",
+    rulesCount: "Ingress / Egress",
+    ingressRules: "Ingress Rules",
+    egressRules: "Egress Rules",
+    controller: "Controller",
+    readyNotReady: "Ready / NotReady",
+    ports: "Ports",
+    addressType: "Address Type",
+    subsets: "Subsets",
+    endpoints: "Endpoints",
+    target: "Target"
   }
 };

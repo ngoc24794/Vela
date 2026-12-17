@@ -15,13 +15,16 @@ import {
   FileCode,
   FolderTree,
   Globe,
+  HardDrive,
   KeyRound,
   Layers,
   Network,
   Palette,
   Play,
   Server,
-  Users
+  Shield,
+  Users,
+  Waypoints
 } from "lucide-react";
 import { isMockMode, velaApi } from "@/api/client";
 import { ApiError } from "@/api/http";
@@ -126,8 +129,15 @@ const NAV_ICON_MAP: Record<string, React.ComponentType<{ size?: number; classNam
   cronjobs: Clock,
   services: Network,
   ingresses: Globe,
+  endpoints: Waypoints,
+  endpointslices: Waypoints,
+  networkpolicies: Shield,
+  ingressclasses: Globe,
   configmaps: FileCode,
   secrets: KeyRound,
+  pvcs: HardDrive,
+  pvs: HardDrive,
+  storageclasses: Database,
   audit: ClipboardCheck,
   users: Users
 };

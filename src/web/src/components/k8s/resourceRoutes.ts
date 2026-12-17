@@ -65,17 +65,17 @@ export const RESOURCE_NAV_ITEMS: ResourceNavItem[] = [
   // Network
   { id: "services", labelKey: "services", to: "/services", kind: "Service", plural: "services", scope: "namespace", group: "network", aliases: ["svc", "service", "services"], implemented: true },
   { id: "ingresses", labelKey: "ingresses", to: "/ingresses", kind: "Ingress", plural: "ingresses", scope: "namespace", group: "network", aliases: ["ing", "ingress", "ingresses"], implemented: true },
-  { id: "endpoints", labelKey: "endpoints", to: "/endpoints", kind: "Endpoints", plural: "endpoints", scope: "namespace", group: "network", aliases: ["ep", "endpoint", "endpoints"], implemented: false },
-  { id: "endpointslices", labelKey: "endpointslices", to: "/endpointslices", kind: "EndpointSlice", plural: "endpointslices", scope: "namespace", group: "network", aliases: ["eps", "endpointslice", "endpointslices"], implemented: false },
-  { id: "networkpolicies", labelKey: "networkpolicies", to: "/networkpolicies", kind: "NetworkPolicy", plural: "networkpolicies", scope: "namespace", group: "network", aliases: ["netpol", "networkpolicy", "networkpolicies"], implemented: false },
-  { id: "ingressclasses", labelKey: "ingressclasses", to: "/ingressclasses", kind: "IngressClass", plural: "ingressclasses", scope: "cluster", group: "network", aliases: ["ic", "ingressclass", "ingressclasses"], implemented: false },
+  { id: "endpoints", labelKey: "endpoints", to: "/endpoints", kind: "Endpoints", plural: "endpoints", scope: "namespace", group: "network", aliases: ["ep", "endpoint", "endpoints"], implemented: true },
+  { id: "endpointslices", labelKey: "endpointslices", to: "/endpointslices", kind: "EndpointSlice", plural: "endpointslices", scope: "namespace", group: "network", aliases: ["eps", "endpointslice", "endpointslices"], implemented: true },
+  { id: "networkpolicies", labelKey: "networkpolicies", to: "/networkpolicies", kind: "NetworkPolicy", plural: "networkpolicies", scope: "namespace", group: "network", aliases: ["netpol", "networkpolicy", "networkpolicies"], implemented: true },
+  { id: "ingressclasses", labelKey: "ingressclasses", to: "/ingressclasses", kind: "IngressClass", plural: "ingressclasses", scope: "cluster", group: "network", aliases: ["ic", "ingressclass", "ingressclasses"], implemented: true },
 
   // Config & Storage
   { id: "configmaps", labelKey: "configmaps", to: "/configmaps", kind: "ConfigMap", plural: "configmaps", scope: "namespace", group: "configStorage", aliases: ["cm", "configmap", "configmaps"], implemented: true },
   { id: "secrets", labelKey: "secrets", to: "/secrets", kind: "Secret", plural: "secrets", scope: "namespace", group: "configStorage", aliases: ["sec", "secret", "secrets"], implemented: true },
-  { id: "pvcs", labelKey: "pvcs", to: "/pvcs", kind: "PersistentVolumeClaim", plural: "persistentvolumeclaims", scope: "namespace", group: "configStorage", aliases: ["pvc", "persistentvolumeclaim", "persistentvolumeclaims"], implemented: false },
-  { id: "pvs", labelKey: "pvs", to: "/pvs", kind: "PersistentVolume", plural: "persistentvolumes", scope: "cluster", group: "configStorage", aliases: ["pv", "persistentvolume", "persistentvolumes"], implemented: false },
-  { id: "storageclasses", labelKey: "storageclasses", to: "/storageclasses", kind: "StorageClass", plural: "storageclasses", scope: "cluster", group: "configStorage", aliases: ["sc", "storageclass", "storageclasses"], implemented: false },
+  { id: "pvcs", labelKey: "pvcs", to: "/pvcs", kind: "PersistentVolumeClaim", plural: "persistentvolumeclaims", scope: "namespace", group: "configStorage", aliases: ["pvc", "persistentvolumeclaim", "persistentvolumeclaims"], implemented: true },
+  { id: "pvs", labelKey: "pvs", to: "/pvs", kind: "PersistentVolume", plural: "persistentvolumes", scope: "cluster", group: "configStorage", aliases: ["pv", "persistentvolume", "persistentvolumes"], implemented: true },
+  { id: "storageclasses", labelKey: "storageclasses", to: "/storageclasses", kind: "StorageClass", plural: "storageclasses", scope: "cluster", group: "configStorage", aliases: ["sc", "storageclass", "storageclasses"], implemented: true },
 
   // Policy & Scaling
   { id: "hpas", labelKey: "hpas", to: "/hpas", kind: "HorizontalPodAutoscaler", plural: "horizontalpodautoscalers", scope: "namespace", group: "policyScaling", aliases: ["hpa", "horizontalpodautoscaler"], implemented: false },

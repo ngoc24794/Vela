@@ -8,7 +8,11 @@ using Microsoft.AspNetCore.SignalR;
 using Vela.Server.Auth;
 using Vela.Server.Config;
 using Vela.Server.Kubernetes;
+using Vela.Server.Kubernetes.Cluster;
+using Vela.Server.Kubernetes.CustomResources;
 using Vela.Server.Kubernetes.Networking;
+using Vela.Server.Kubernetes.Policy;
+using Vela.Server.Kubernetes.Rbac;
 using Vela.Server.Kubernetes.Storage;
 using Vela.Server.Kubernetes.Workloads;
 
@@ -331,6 +335,18 @@ public sealed class WatchSubscriptionManager : IDisposable
             "PersistentVolumeClaim" => StorageMappers.MapPvcSummary(KubernetesJson.Deserialize<V1PersistentVolumeClaim>(rawJson)),
             "PersistentVolume" => StorageMappers.MapPvSummary(KubernetesJson.Deserialize<V1PersistentVolume>(rawJson)),
             "StorageClass" => StorageMappers.MapStorageClassSummary(KubernetesJson.Deserialize<V1StorageClass>(rawJson)),
+            "HorizontalPodAutoscaler" => PolicyMappers.MapHpaSummary(KubernetesJson.Deserialize<V2HorizontalPodAutoscaler>(rawJson)),
+            "PodDisruptionBudget" => PolicyMappers.MapPdbSummary(KubernetesJson.Deserialize<V1PodDisruptionBudget>(rawJson)),
+            "ResourceQuota" => PolicyMappers.MapResourceQuotaSummary(KubernetesJson.Deserialize<V1ResourceQuota>(rawJson)),
+            "LimitRange" => PolicyMappers.MapLimitRangeSummary(KubernetesJson.Deserialize<V1LimitRange>(rawJson)),
+            "ServiceAccount" => RbacMappers.MapServiceAccountSummary(KubernetesJson.Deserialize<V1ServiceAccount>(rawJson)),
+            "Role" => RbacMappers.MapRoleSummary(KubernetesJson.Deserialize<V1Role>(rawJson)),
+            "RoleBinding" => RbacMappers.MapRoleBindingSummary(KubernetesJson.Deserialize<V1RoleBinding>(rawJson)),
+            "ClusterRole" => RbacMappers.MapClusterRoleSummary(KubernetesJson.Deserialize<V1ClusterRole>(rawJson)),
+            "ClusterRoleBinding" => RbacMappers.MapClusterRoleBindingSummary(KubernetesJson.Deserialize<V1ClusterRoleBinding>(rawJson)),
+            "PriorityClass" => ClusterExtMappers.MapPriorityClassSummary(KubernetesJson.Deserialize<V1PriorityClass>(rawJson)),
+            "Lease" => ClusterExtMappers.MapLeaseSummary(KubernetesJson.Deserialize<V1Lease>(rawJson)),
+            "CustomResourceDefinition" => CustomResourceMappers.MapCrdSummary(KubernetesJson.Deserialize<V1CustomResourceDefinition>(rawJson)),
             _ => MapGenericWatchSummary(rawObj)
         };
     }
