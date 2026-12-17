@@ -16,7 +16,7 @@ components:
 images:
   - name: ghcr.io/example/vela
     newName: 192.168.1.241/vela
-    newTag: 0.3.15-combobox-202611231102
+    newTag: 0.4.0-k8s-resources-1785c12
 
 patches:
   # Do NOT create or manage Namespace; cicd already exists
