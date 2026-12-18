@@ -36,6 +36,11 @@ public static partial class AdminEndpoints
         string K8sGroup,
         string? Description);
 
+    public sealed record PatchGroupRequest(
+        string? Name,
+        string? Description,
+        IReadOnlyList<Guid>? MemberUserIds);
+
     public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v1/admin").WithTags("Admin");
@@ -46,9 +51,13 @@ public static partial class AdminEndpoints
         group.MapPatch("/users/{id:guid}", PatchUserAsync);
         group.MapPost("/users/{id:guid}/reset-password", ResetPasswordAsync);
         group.MapDelete("/users/{id:guid}", DeleteUserAsync);
+        group.MapGet("/users/{id:guid}/sessions", ListUserSessionsAsync);
+        group.MapDelete("/users/{id:guid}/sessions/{sessionId:guid}", RevokeUserSessionAsync);
 
         group.MapGet("/groups", ListGroupsAsync);
         group.MapPost("/groups", CreateGroupAsync);
+        group.MapGet("/groups/{id:guid}/members", GetGroupMembersAsync);
+        group.MapPatch("/groups/{id:guid}", PatchGroupAsync);
         group.MapDelete("/groups/{id:guid}", DeleteGroupAsync);
 
         return endpoints;
@@ -387,6 +396,174 @@ public static partial class AdminEndpoints
             null, "success", null, null, httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
 
         return Results.NoContent();
+    }
+
+    private static async Task<IResult> ListUserSessionsAsync(
+        Guid id,
+        HttpContext httpContext,
+        VelaDbContext db,
+        CancellationToken ct)
+    {
+        RequireAdmin(httpContext);
+        if (!await db.Users.AnyAsync(u => u.Id == id, ct))
+        {
+            throw new VelaException(StatusCodes.Status404NotFound, "USER_NOT_FOUND", "User not found.");
+        }
+
+        var sessions = await db.Sessions
+            .AsNoTracking()
+            .Where(s => s.UserId == id)
+            .OrderByDescending(s => s.LastSeenAt)
+            .Take(50)
+            .Select(s => new
+            {
+                id = s.Id,
+                ipAddress = s.IpAddress,
+                userAgent = s.UserAgent,
+                createdAt = s.CreatedAt,
+                lastSeenAt = s.LastSeenAt,
+                expiresAt = s.ExpiresAt,
+                isRevoked = s.RevokedAt != null
+            })
+            .ToListAsync(ct);
+
+        return Results.Ok(new { items = sessions });
+    }
+
+    private static async Task<IResult> RevokeUserSessionAsync(
+        Guid id,
+        Guid sessionId,
+        HttpContext httpContext,
+        VelaDbContext db,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var actor = RequireAdmin(httpContext);
+        var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId && s.UserId == id, ct)
+            ?? throw new VelaException(StatusCodes.Status404NotFound, "SESSION_NOT_FOUND", "Session not found.");
+
+        if (session.RevokedAt is null)
+        {
+            session.RevokedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+        }
+
+        await audit.AppendAsync(new AuditEntryRequest(
+            actor.UserId, actor.Username, actor.K8sGroups, AuditActions.SessionRevoke,
+            "Session", null, session.Id.ToString(),
+            new { targetUserId = id },
+            "success", null, null, httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
+
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> GetGroupMembersAsync(
+        Guid id,
+        HttpContext httpContext,
+        VelaDbContext db,
+        CancellationToken ct)
+    {
+        RequireAdmin(httpContext);
+        if (!await db.Groups.AnyAsync(g => g.Id == id, ct))
+        {
+            throw new VelaException(StatusCodes.Status404NotFound, "GROUP_NOT_FOUND", "Group not found.");
+        }
+
+        var items = await db.UserGroups
+            .AsNoTracking()
+            .Where(ug => ug.GroupId == id)
+            .OrderBy(ug => ug.User.Username)
+            .Select(ug => new
+            {
+                id = ug.User.Id,
+                username = ug.User.Username,
+                displayName = ug.User.DisplayName,
+                velaRole = ug.User.VelaRole,
+                isActive = ug.User.IsActive
+            })
+            .ToListAsync(ct);
+
+        return Results.Ok(new { items });
+    }
+
+    private static async Task<IResult> PatchGroupAsync(
+        Guid id,
+        PatchGroupRequest request,
+        HttpContext httpContext,
+        VelaDbContext db,
+        IAuditService audit,
+        CancellationToken ct)
+    {
+        var actor = RequireAdmin(httpContext);
+        var entity = await db.Groups
+            .Include(g => g.UserGroups)
+            .FirstOrDefaultAsync(g => g.Id == id, ct)
+            ?? throw new VelaException(StatusCodes.Status404NotFound, "GROUP_NOT_FOUND", "Group not found.");
+
+        if (request.Name is not null)
+        {
+            var trimmedName = request.Name.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedName) || trimmedName.Length > 64)
+            {
+                throw new VelaException(StatusCodes.Status400BadRequest, "INVALID_GROUP_NAME", "Group name is required (max 64 chars).");
+            }
+
+            if (await db.Groups.AnyAsync(g => g.Id != id && g.Name == trimmedName, ct))
+            {
+                throw new VelaException(StatusCodes.Status409Conflict, "GROUP_EXISTS", "A group with the same name already exists.");
+            }
+
+            entity.Name = trimmedName;
+        }
+
+        if (request.Description is not null)
+        {
+            entity.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        }
+
+        if (request.MemberUserIds is not null)
+        {
+            var distinctUserIds = request.MemberUserIds.Distinct().ToList();
+            if (distinctUserIds.Count > 0)
+            {
+                var existingCount = await db.Users.CountAsync(u => distinctUserIds.Contains(u.Id), ct);
+                if (existingCount != distinctUserIds.Count)
+                {
+                    throw new VelaException(StatusCodes.Status400BadRequest, "INVALID_USER_IDS", "One or more memberUserIds do not exist.");
+                }
+            }
+
+            db.UserGroups.RemoveRange(entity.UserGroups);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var userId in distinctUserIds)
+            {
+                db.UserGroups.Add(new UserGroup
+                {
+                    UserId = userId,
+                    GroupId = entity.Id,
+                    AssignedAt = now
+                });
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        var memberCount = await db.UserGroups.CountAsync(ug => ug.GroupId == entity.Id, ct);
+        await audit.AppendAsync(new AuditEntryRequest(
+            actor.UserId, actor.Username, actor.K8sGroups, AuditActions.GroupUpdate,
+            "Group", null, entity.Name,
+            new { k8sGroup = entity.K8sGroup, memberCount },
+            "success", null, null, httpContext.Connection.RemoteIpAddress?.ToString(), httpContext.TraceIdentifier), ct);
+
+        return Results.Ok(new
+        {
+            id = entity.Id,
+            name = entity.Name,
+            k8sGroup = entity.K8sGroup,
+            description = entity.Description,
+            memberCount,
+            createdAt = entity.CreatedAt
+        });
     }
 
     private static async Task<IResult> ListGroupsAsync(

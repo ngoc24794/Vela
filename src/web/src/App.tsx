@@ -75,6 +75,7 @@ import {
   CustomResourcesPage
 } from "@/pages/CrdPages";
 import { AuditPage, UsersPage } from "@/pages/GovernancePages";
+import { MyPermissionsPage } from "@/pages/MyPermissionsPage";
 import { ComponentsPage } from "@/pages/ComponentsPage";
 
 function AuthBootstrap({ children }: { children: React.ReactNode }) {
@@ -233,6 +234,7 @@ export function App() {
                 <Route path="/crds/:name" element={<CrdDetailPage />} />
                 <Route path="/crds/:group/:version/:plural" element={<CustomResourcesPage />} />
                 <Route path="/crds/:group/:version/:plural/:name" element={<CustomResourceDetailPage />} />
+                <Route path="/my-permissions" element={<MyPermissionsPage />} />
                 <Route path="/audit" element={<AuditPage />} />
                 <Route path="/users" element={<UsersPage />} />
                 {isMockMode() && <Route path="/components" element={<ComponentsPage />} />}

@@ -1,3 +1,11 @@
+export interface K8sDenialInfo {
+  verb?: string;
+  resource?: string;
+  apiGroup?: string;
+  namespace?: string;
+  reason?: string;
+}
+
 export interface ProblemDetails {
   type?: string;
   title?: string;
@@ -5,6 +13,7 @@ export interface ProblemDetails {
   detail?: string;
   errorCode?: string;
   correlationId?: string;
+  k8sDenial?: K8sDenialInfo;
 }
 
 export interface AuthPreferences {
@@ -410,4 +419,88 @@ export interface UserItem {
 export interface PermissionMatrixRow {
   resource: string;
   verbs: Record<"get" | "list" | "watch" | "create" | "patch" | "delete", boolean>;
+}
+
+export type ResourceVerb = "list" | "get" | "create" | "update" | "patch" | "delete" | "watch";
+
+export interface ResourceCapabilities {
+  list?: boolean;
+  get?: boolean;
+  create?: boolean;
+  update?: boolean;
+  patch?: boolean;
+  delete?: boolean;
+  watch?: boolean;
+}
+
+export interface CapabilitiesResponse {
+  namespace?: string | null;
+  impersonatedUser: string;
+  effectiveGroups: string[];
+  velaRole: string;
+  canListNamespaces: boolean;
+  canManageUsers: boolean;
+  canViewAllAudit: boolean;
+  cluster: Record<string, ResourceCapabilities>;
+  namespaced: Record<string, ResourceCapabilities>;
+  canCreateAnyYaml: boolean;
+}
+
+export interface CanIRequest {
+  verb: string;
+  resource: string;
+  group?: string;
+  subresource?: string;
+  namespace?: string;
+  name?: string;
+}
+
+export interface CanIResponse {
+  allowed: boolean;
+  denied: boolean;
+  reason?: string | null;
+  evaluationError?: string | null;
+  impersonatedUser: string;
+  effectiveGroups: string[];
+}
+
+export interface PolicyRuleDto {
+  apiGroups: string[];
+  resources: string[];
+  verbs: string[];
+  resourceNames?: string[];
+}
+
+export interface NonResourceRuleDto {
+  nonResourceURLs: string[];
+  verbs: string[];
+}
+
+export interface MyPermissionsResponse {
+  impersonatedUser: string;
+  effectiveGroups: string[];
+  velaRole: string;
+  namespace?: string | null;
+  incomplete: boolean;
+  resourceRules: PolicyRuleDto[];
+  nonResourceRules: NonResourceRuleDto[];
+  accessibleNamespaces: string[];
+}
+
+export interface GroupMemberItem {
+  id: string;
+  username: string;
+  displayName?: string;
+  velaRole: string;
+  isActive: boolean;
+}
+
+export interface UserSessionItem {
+  id: string;
+  createdAt?: string;
+  expiresAt?: string;
+  lastSeenAt?: string;
+  ipAddress?: string;
+  userAgent?: string;
+  isCurrent?: boolean;
 }

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { velaApi } from "@/api/client";
 import { getNamespaceDetail, listNamespacesDetail, mapNamespaceDto, type NamespaceItem } from "@/api/workloadsExt";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { ResourceListShell, useResourceListQuery } from "@/components/k8s";
 import { Badge, Chip, StatusBadge } from "@/components/ui/Badge";
@@ -130,6 +131,9 @@ export function NamespaceDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { setActiveNs, addToast } = useAppStore();
+  const caps = useCapabilities();
+  const canUpdateNs = caps.canCluster("namespaces", "update");
+  const canDeleteNs = caps.canCluster("namespaces", "delete");
   const [tab, setTab] = React.useState("overview");
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -211,9 +215,11 @@ export function NamespaceDetailPage() {
           >
             {t("namespacesPage.setActiveNs")}
           </Button>
-          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-            {t("common.delete")}
-          </Button>
+          {canDeleteNs && (
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("common.delete")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -279,6 +285,7 @@ export function NamespaceDetailPage() {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data?.resourceVersion ?? nsItem.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdateNs}
             onApplied={() => {
               void nsQuery.refetch();
               void yamlQuery.refetch();

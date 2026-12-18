@@ -27,6 +27,7 @@ import {
   Scale,
   Server,
   Shield,
+  ShieldCheck,
   Sliders,
   UserCheck,
   Users,
@@ -34,7 +35,9 @@ import {
 } from "lucide-react";
 import { isMockMode, velaApi } from "@/api/client";
 import { ApiError } from "@/api/http";
+import { getMyPermissions } from "@/api/rbac";
 import { reconnectWatchHub } from "@/api/watchHub";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import {
   CreateYamlDialog,
@@ -156,6 +159,7 @@ const NAV_ICON_MAP: Record<string, React.ComponentType<{ size?: number; classNam
   priorityclasses: Sliders,
   leases: Clock,
   crds: Boxes,
+  "my-permissions": ShieldCheck,
   audit: ClipboardCheck,
   users: Users
 };
@@ -213,6 +217,7 @@ export function AppShell() {
   const [createYamlOpen, setCreateYamlOpen] = React.useState(false);
   const [sidebarGroups, setSidebarGroups] = React.useState<Record<SidebarGroupId, boolean>>(loadSidebarGroups);
   const [manualNsInput, setManualNsInput] = React.useState(activeNs === "ALL" ? "" : activeNs);
+  const caps = useCapabilities();
 
   const clusterScoped = isClusterScopedPath(location.pathname);
 
@@ -252,6 +257,27 @@ export function AppShell() {
   });
   const namespaces = nsQuery.data?.items || [];
   const nsForbidden = nsQuery.isError && nsQuery.error instanceof ApiError && nsQuery.error.status === 403;
+
+  const myPermsForNsQuery = useQuery({
+    queryKey: ["my-permissions", currentUser.username, "ALL"],
+    queryFn: () => getMyPermissions(),
+    enabled: nsForbidden && !isMockMode() && Boolean(currentUser.username),
+    staleTime: 30_000,
+    retry: false
+  });
+
+  React.useEffect(() => {
+    if (!nsForbidden) return;
+    if (activeNs === "ALL") {
+      const firstNs = myPermsForNsQuery.data?.accessibleNamespaces?.[0];
+      if (firstNs) {
+        setActiveNs(firstNs);
+        setManualNsInput(firstNs);
+      }
+    } else {
+      setManualNsInput(activeNs);
+    }
+  }, [nsForbidden, activeNs, myPermsForNsQuery.data?.accessibleNamespaces, setActiveNs]);
 
   const overviewQuery = useQuery({
     queryKey: ["overview", activeNs],
@@ -295,22 +321,38 @@ export function AppShell() {
     | { id: string; label: string; badge?: string; to: string; aliases?: string[]; onSelect?: undefined }
     | { id: string; label: string; badge?: string; to?: undefined; aliases?: string[]; onSelect: () => void };
 
+  const isNavItemVisible = React.useCallback(
+    (it: (typeof RESOURCE_NAV_ITEMS)[number]) => {
+      if (!it.implemented) return false;
+      if (it.id === "users") return caps.canManageUsers;
+      if (it.scope === "cluster" && it.plural) {
+        return caps.canCluster(it.plural, "list");
+      }
+      return true;
+    },
+    [caps]
+  );
+
   const allCmdItems: CmdAction[] = [
     { id: "overview", label: t("overview"), to: "/" },
-    ...RESOURCE_NAV_ITEMS.filter((it) => it.implemented).map((it) => ({
+    ...RESOURCE_NAV_ITEMS.filter(isNavItemVisible).map((it) => ({
       id: it.id,
       label: t(it.labelKey),
       badge: it.aliases[0],
       to: it.to,
       aliases: it.aliases
     })),
-    {
-      id: "create-yaml",
-      label: t("cmd.createYaml"),
-      badge: "YAML",
-      aliases: ["create", "apply", "yaml", "new"],
-      onSelect: () => setCreateYamlOpen(true)
-    },
+    ...(caps.canCreateAnyYaml
+      ? [
+          {
+            id: "create-yaml",
+            label: t("cmd.createYaml"),
+            badge: "YAML",
+            aliases: ["create", "apply", "yaml", "new"],
+            onSelect: () => setCreateYamlOpen(true)
+          }
+        ]
+      : []),
     ...(isMockMode() ? [{ id: "components", label: t("components"), to: "/components" }] : [])
   ];
 
@@ -377,10 +419,13 @@ export function AppShell() {
                     id="nsManualInput"
                     value={manualNsInput}
                     onChange={(e) => setManualNsInput(e.target.value)}
-                    placeholder={t("common.manualNamespace")}
+                    placeholder={activeNs === "ALL" ? t("errors.ENTER_ASSIGNED_NAMESPACE") : t("common.manualNamespace")}
                     aria-label={t("errors.NAMESPACES_RESTRICTED")}
                     disabled={clusterScoped}
-                    className="!h-[30px] !w-[150px] mono text-[12px]"
+                    className={cn(
+                      "!h-[30px] !w-[190px] mono text-[12px]",
+                      activeNs === "ALL" && !clusterScoped && "!border-[var(--warn-bd)]"
+                    )}
                   />
                   <Button size="sm" type="submit" disabled={clusterScoped}>
                     {t("common.applyNamespace")}
@@ -439,15 +484,17 @@ export function AppShell() {
           </button>
 
           <div className="flex items-center gap-2">
-            <Button
-              id="btnCreateYaml"
-              size="sm"
-              variant="primary"
-              title={t("yaml.createTitle")}
-              onClick={() => setCreateYamlOpen(true)}
-            >
-              {t("common.createYaml")}
-            </Button>
+            {caps.canCreateAnyYaml && (
+              <Button
+                id="btnCreateYaml"
+                size="sm"
+                variant="primary"
+                title={t("yaml.createTitle")}
+                onClick={() => setCreateYamlOpen(true)}
+              >
+                {t("common.createYaml")}
+              </Button>
+            )}
             <Popover
               open={notifOpen}
               onOpenChange={setNotifOpen}
@@ -516,7 +563,7 @@ export function AppShell() {
               { id: "governance", labelKey: "navGovernance" }
             ] as { id: SidebarGroupId; labelKey: string }[]
           ).map((grp) => {
-            const items = RESOURCE_NAV_ITEMS.filter((it) => it.group === grp.id && it.implemented);
+            const items = RESOURCE_NAV_ITEMS.filter((it) => it.group === grp.id && isNavItemVisible(it));
             if (items.length === 0) return null;
             return (
               <SidebarGroup

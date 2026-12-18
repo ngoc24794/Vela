@@ -27,8 +27,13 @@ import {
   type RoleItem,
   type ServiceAccountItem
 } from "@/api/policyRbac";
+import { getBindingsByRole, getSubjectAccess } from "@/api/rbac";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { ResourceLink, ResourceListShell, useResourceListQuery } from "@/components/k8s";
+import { BindingsLookupPanel } from "@/components/rbac/BindingsLookupPanel";
+import { GrantAccessModal } from "@/components/rbac/GrantAccessModal";
+import { RoleBuilderModal } from "@/components/rbac/RoleBuilderModal";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
@@ -39,16 +44,50 @@ import { Tabs } from "@/components/ui/Tabs";
 import { YamlEditorPanel } from "@/components/widgets/YamlEditorPanel";
 import { formatApiErrorMessage } from "@/lib/k8sValidation";
 
-function RulesTable({ rules }: { rules: RbacRuleDto[] }) {
+export function RulesTable({ rules }: { rules: RbacRuleDto[] }) {
   const { t } = useTranslation();
   return (
     <DataTable
       rows={rules.map((r, i) => ({ ...r, id: String(i) }))}
       rowKey={(r) => r.id}
       columns={[
-        { key: "apiGroups", label: t("rbac.apiGroups"), width: "22%", render: (r) => <span className="mono text-[12px]">{r.apiGroups.map((g) => g || '""').join(", ") || "*"}</span> },
-        { key: "resources", label: t("rbac.resources"), width: "40%", render: (r) => <span className="mono text-[12px]">{r.resources.join(", ") || "*"}</span> },
-        { key: "verbs", label: t("rbac.verbs"), width: "38%", render: (r) => <span className="mono text-[12px]">{r.verbs.join(", ") || "*"}</span> }
+        {
+          key: "apiGroups",
+          label: t("rbac.apiGroups"),
+          width: "18%",
+          render: (r) => (
+            <span className="mono text-[12px]">
+              {r.nonResourceURLs?.length ? "-" : r.apiGroups.map((g) => g || '""').join(", ") || "*"}
+            </span>
+          )
+        },
+        {
+          key: "resources",
+          label: t("rbac.resources"),
+          width: "32%",
+          render: (r) =>
+            r.nonResourceURLs?.length ? (
+              <span className="mono text-[12px] text-[var(--accent)]">URL: {r.nonResourceURLs.join(", ")}</span>
+            ) : (
+              <span className="mono text-[12px]">{r.resources.join(", ") || "*"}</span>
+            )
+        },
+        {
+          key: "verbs",
+          label: t("rbac.verbs"),
+          width: "30%",
+          render: (r) => <span className="mono text-[12px]">{r.verbs.join(", ") || "*"}</span>
+        },
+        {
+          key: "resourceNames",
+          label: t("myPermissions.colResourceNames"),
+          width: "20%",
+          render: (r) => (
+            <span className="mono text-[12px] text-[var(--fg-muted)]">
+              {r.resourceNames && r.resourceNames.length > 0 ? r.resourceNames.join(", ") : "*"}
+            </span>
+          )
+        }
       ]}
     />
   );
@@ -154,6 +193,9 @@ export function ServiceAccountDetailPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const saCaps = useCapabilities(resolvedNs);
+  const canUpdateSa = saCaps.canNamespaced("serviceaccounts", "update");
+  const canDeleteSa = saCaps.canNamespaced("serviceaccounts", "delete");
 
   const saQuery = useQuery({
     queryKey: ["serviceaccount", resolvedNs, name],
@@ -164,6 +206,12 @@ export function ServiceAccountDetailPage() {
   const yamlQuery = useQuery({
     queryKey: ["resource-yaml", "serviceaccount", resolvedNs, name],
     queryFn: () => velaApi.getResourceYaml("serviceaccount", name!, resolvedNs),
+    enabled: Boolean(name),
+    retry: false
+  });
+  const saBindingsQuery = useQuery({
+    queryKey: ["subject-access", "ServiceAccount", resolvedNs, name],
+    queryFn: () => getSubjectAccess({ kind: "ServiceAccount", name: name!, namespace: resolvedNs }),
     enabled: Boolean(name),
     retry: false
   });
@@ -186,9 +234,9 @@ export function ServiceAccountDetailPage() {
       </div>
       <div className="flex items-center justify-between mb-2 shrink-0 flex-wrap gap-2">
         <h1 className="text-[21px] font-bold mono">{sa.name}</h1>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>
+        {canDeleteSa && <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>}
       </div>
-      <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
+      <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "bindings", label: t("rbacLookup.boundRolesTab").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
       <div className="tab-panel-fill">
         {tab === "overview" ? (
           <div className="main-scroll grid grid-cols-1 md:grid-cols-2 gap-4 content-start">
@@ -201,8 +249,19 @@ export function ServiceAccountDetailPage() {
               {sa.imagePullSecrets.length > 0 ? sa.imagePullSecrets.map((s) => <ResourceLink key={s} kind="Secret" name={s} namespace={saNs} />) : <span className="text-[var(--fg-muted)]">{t("common.none")}</span>}
             </div>
           </div>
+        ) : tab === "bindings" ? (
+          <div className="main-scroll">
+            <BindingsLookupPanel
+              mode="bySubject"
+              data={saBindingsQuery.data}
+              isLoading={saBindingsQuery.isLoading}
+              isError={saBindingsQuery.isError}
+              error={saBindingsQuery.error}
+              onRetry={() => void saBindingsQuery.refetch()}
+            />
+          </div>
         ) : (
-          <YamlEditorPanel kind="serviceaccount" name={sa.name} namespace={saNs} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? sa.resourceVersion} generation={yamlQuery.data?.generation} onApplied={() => { void saQuery.refetch(); void yamlQuery.refetch(); }} />
+          <YamlEditorPanel kind="serviceaccount" name={sa.name} namespace={saNs} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? sa.resourceVersion} generation={yamlQuery.data?.generation} readOnly={!canUpdateSa} onApplied={() => { void saQuery.refetch(); void yamlQuery.refetch(); }} />
         )}
       </div>
       <ConfirmDeleteDialog
@@ -234,6 +293,9 @@ export function RolesPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { activeNs, addToast } = useAppStore();
+  const caps = useCapabilities(activeNs);
+  const canCreateRole = caps.canNamespaced("roles", "create");
+  const [builderOpen, setBuilderOpen] = React.useState(false);
   const list = useResourceListQuery<RoleItem>({
     queryKey: ["k8s", "roles", activeNs],
     queryFn: () => listRoles({ namespace: activeNs }),
@@ -241,10 +303,18 @@ export function RolesPage() {
   });
 
   return (
-    <ResourceListShell
-      title={t("roles")}
-      count={list.filtered.length}
-      tableId="rolesTbl"
+    <>
+      <ResourceListShell
+        title={t("roles")}
+        count={list.filtered.length}
+        headerActions={
+          canCreateRole ? (
+            <Button size="sm" variant="primary" onClick={() => setBuilderOpen(true)}>
+              {t("rbacBuilder.createRoleBtn")}
+            </Button>
+          ) : undefined
+        }
+        tableId="rolesTbl"
       rows={list.paged}
       rowKey={(r) => `${r.ns}/${r.name}`}
       rowClassName={(r) => (list.flashedKeys.has(`${r.ns}/${r.name}`) ? "row-flash" : undefined)}
@@ -284,6 +354,14 @@ export function RolesPage() {
         { key: "age", label: t("common.age"), width: "14%", render: (r) => <span className="mono">{r.age}</span> }
       ]}
     />
+      <RoleBuilderModal
+        open={builderOpen}
+        onClose={() => setBuilderOpen(false)}
+        kind="Role"
+        mode="create"
+        onSaved={() => void list.query.refetch()}
+      />
+    </>
   );
 }
 
@@ -294,10 +372,20 @@ export function RoleDetailPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const roleCaps = useCapabilities(resolvedNs);
+  const canUpdateRole = roleCaps.canNamespaced("roles", "update");
+  const canDeleteRole = roleCaps.canNamespaced("roles", "delete");
 
   const roleQuery = useQuery({ queryKey: ["role", resolvedNs, name], queryFn: () => getRole(resolvedNs, name!), enabled: Boolean(name), retry: false });
   const yamlQuery = useQuery({ queryKey: ["resource-yaml", "role", resolvedNs, name], queryFn: () => velaApi.getResourceYaml("role", name!, resolvedNs), enabled: Boolean(name), retry: false });
+  const roleBindingsLookup = useQuery({
+    queryKey: ["bindings-by-role", "Role", resolvedNs, name],
+    queryFn: () => getBindingsByRole({ kind: "Role", name: name!, namespace: resolvedNs }),
+    enabled: Boolean(name),
+    retry: false
+  });
   const [tab, setTab] = React.useState("overview");
+  const [editRulesOpen, setEditRulesOpen] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
@@ -315,9 +403,16 @@ export function RoleDetailPage() {
       </div>
       <div className="flex items-center justify-between mb-2 shrink-0 flex-wrap gap-2">
         <h1 className="text-[21px] font-bold mono">{role.name}</h1>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>
+        <div className="flex gap-1.5">
+          {canUpdateRole && (
+            <Button size="sm" variant="primary" onClick={() => setEditRulesOpen(true)}>
+              {t("rbacBuilder.editRulesBtn")}
+            </Button>
+          )}
+          {canDeleteRole && <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>}
+        </div>
       </div>
-      <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
+      <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "bindings", label: t("rbacLookup.usedByBindingsTab").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
       <div className="tab-panel-fill">
         {tab === "overview" ? (
           <div className="main-scroll grid gap-4 content-start">
@@ -326,10 +421,34 @@ export function RoleDetailPage() {
               <RulesTable rules={role.rules} />
             </div>
           </div>
+        ) : tab === "bindings" ? (
+          <div className="main-scroll">
+            <BindingsLookupPanel
+              mode="byRole"
+              data={roleBindingsLookup.data}
+              isLoading={roleBindingsLookup.isLoading}
+              isError={roleBindingsLookup.isError}
+              error={roleBindingsLookup.error}
+              onRetry={() => void roleBindingsLookup.refetch()}
+            />
+          </div>
         ) : (
-          <YamlEditorPanel kind="role" name={role.name} namespace={roleNs} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? role.resourceVersion} generation={yamlQuery.data?.generation} onApplied={() => { void roleQuery.refetch(); void yamlQuery.refetch(); }} />
+          <YamlEditorPanel kind="role" name={role.name} namespace={roleNs} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? role.resourceVersion} generation={yamlQuery.data?.generation} readOnly={!canUpdateRole} onApplied={() => { void roleQuery.refetch(); void yamlQuery.refetch(); }} />
         )}
       </div>
+      <RoleBuilderModal
+        open={editRulesOpen}
+        onClose={() => setEditRulesOpen(false)}
+        kind="Role"
+        mode="edit"
+        namespace={roleNs}
+        initialName={role.name}
+        initialRules={role.rules}
+        onSaved={() => {
+          void roleQuery.refetch();
+          void yamlQuery.refetch();
+        }}
+      />
       <ConfirmDeleteDialog
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
@@ -359,6 +478,9 @@ export function ClusterRolesPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { addToast } = useAppStore();
+  const caps = useCapabilities();
+  const canCreateCr = caps.canCluster("clusterroles", "create");
+  const [builderOpen, setBuilderOpen] = React.useState(false);
   const list = useResourceListQuery<ClusterRoleItem>({
     queryKey: ["k8s", "clusterroles", "CLUSTER"],
     queryFn: () => listClusterRoles(),
@@ -366,10 +488,18 @@ export function ClusterRolesPage() {
   });
 
   return (
-    <ResourceListShell
-      title={t("clusterroles")}
-      count={list.filtered.length}
-      tableId="crTbl"
+    <>
+      <ResourceListShell
+        title={t("clusterroles")}
+        count={list.filtered.length}
+        headerActions={
+          canCreateCr ? (
+            <Button size="sm" variant="primary" onClick={() => setBuilderOpen(true)}>
+              {t("rbacBuilder.createClusterRoleBtn")}
+            </Button>
+          ) : undefined
+        }
+        tableId="crTbl"
       rows={list.paged}
       rowKey={(r) => r.name}
       rowClassName={(r) => (list.flashedKeys.has(r.name) ? "row-flash" : undefined)}
@@ -408,6 +538,14 @@ export function ClusterRolesPage() {
         { key: "age", label: t("common.age"), width: "16%", render: (r) => <span className="mono">{r.age}</span> }
       ]}
     />
+      <RoleBuilderModal
+        open={builderOpen}
+        onClose={() => setBuilderOpen(false)}
+        kind="ClusterRole"
+        mode="create"
+        onSaved={() => void list.query.refetch()}
+      />
+    </>
   );
 }
 
@@ -418,9 +556,20 @@ export function ClusterRoleDetailPage() {
   const queryClient = useQueryClient();
   const { addToast } = useAppStore();
 
+  const crCaps = useCapabilities();
+  const canUpdateCr = crCaps.canCluster("clusterroles", "update");
+  const canDeleteCr = crCaps.canCluster("clusterroles", "delete");
+
   const crQuery = useQuery({ queryKey: ["clusterrole", name], queryFn: () => getClusterRole(name!), enabled: Boolean(name), retry: false });
   const yamlQuery = useQuery({ queryKey: ["resource-yaml", "clusterrole", name], queryFn: () => velaApi.getResourceYaml("clusterrole", name!), enabled: Boolean(name), retry: false });
+  const crBindingsLookup = useQuery({
+    queryKey: ["bindings-by-role", "ClusterRole", name],
+    queryFn: () => getBindingsByRole({ kind: "ClusterRole", name: name! }),
+    enabled: Boolean(name),
+    retry: false
+  });
   const [tab, setTab] = React.useState("overview");
+  const [editRulesOpen, setEditRulesOpen] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
@@ -437,21 +586,69 @@ export function ClusterRoleDetailPage() {
       </div>
       <div className="flex items-center justify-between mb-2 shrink-0 flex-wrap gap-2">
         <h1 className="text-[21px] font-bold mono">{cr.name}</h1>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>
+        <div className="flex gap-1.5">
+          {canUpdateCr && (
+            <Button size="sm" variant="primary" onClick={() => setEditRulesOpen(true)}>
+              {t("rbacBuilder.editRulesBtn")}
+            </Button>
+          )}
+          {canDeleteCr && <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>}
+        </div>
       </div>
-      <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
+      <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "bindings", label: t("rbacLookup.usedByBindingsTab").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
       <div className="tab-panel-fill">
         {tab === "overview" ? (
           <div className="main-scroll grid gap-4 content-start">
+            {cr.aggregationRule?.clusterRoleSelectors && cr.aggregationRule.clusterRoleSelectors.length > 0 && (
+              <div className="card glass">
+                <h3 className="font-bold mb-2">{t("rbacLookup.aggregationRule")}</h3>
+                <div className="flex flex-wrap gap-2">
+                  {cr.aggregationRule.clusterRoleSelectors.map((sel, i) => (
+                    <Badge key={i} tone="neu">
+                      <span className="mono">
+                        {sel.matchLabels
+                          ? Object.entries(sel.matchLabels)
+                              .map(([k, v]) => `${k}=${v}`)
+                              .join(", ")
+                          : JSON.stringify(sel.matchExpressions || sel)}
+                      </span>
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="card glass flex flex-col max-h-[420px]">
               <h3 className="font-bold mb-2.5">{t("rbac.rules")} ({cr.rules.length})</h3>
               <RulesTable rules={cr.rules} />
             </div>
           </div>
+        ) : tab === "bindings" ? (
+          <div className="main-scroll">
+            <BindingsLookupPanel
+              mode="byRole"
+              data={crBindingsLookup.data}
+              isLoading={crBindingsLookup.isLoading}
+              isError={crBindingsLookup.isError}
+              error={crBindingsLookup.error}
+              onRetry={() => void crBindingsLookup.refetch()}
+            />
+          </div>
         ) : (
-          <YamlEditorPanel kind="clusterrole" name={cr.name} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? cr.resourceVersion} generation={yamlQuery.data?.generation} onApplied={() => { void crQuery.refetch(); void yamlQuery.refetch(); }} />
+          <YamlEditorPanel kind="clusterrole" name={cr.name} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? cr.resourceVersion} generation={yamlQuery.data?.generation} readOnly={!canUpdateCr} onApplied={() => { void crQuery.refetch(); void yamlQuery.refetch(); }} />
         )}
       </div>
+      <RoleBuilderModal
+        open={editRulesOpen}
+        onClose={() => setEditRulesOpen(false)}
+        kind="ClusterRole"
+        mode="edit"
+        initialName={cr.name}
+        initialRules={cr.rules}
+        onSaved={() => {
+          void crQuery.refetch();
+          void yamlQuery.refetch();
+        }}
+      />
       <ConfirmDeleteDialog
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
@@ -480,6 +677,9 @@ export function RoleBindingsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { activeNs, addToast } = useAppStore();
+  const caps = useCapabilities(activeNs);
+  const canGrant = caps.canNamespaced("rolebindings", "create") || caps.canCluster("clusterrolebindings", "create");
+  const [grantOpen, setGrantOpen] = React.useState(false);
   const list = useResourceListQuery<RoleBindingItem>({
     queryKey: ["k8s", "rolebindings", activeNs],
     queryFn: () => listRoleBindings({ namespace: activeNs }),
@@ -487,10 +687,18 @@ export function RoleBindingsPage() {
   });
 
   return (
-    <ResourceListShell
-      title={t("rolebindings")}
-      count={list.filtered.length}
-      tableId="rbTbl"
+    <>
+      <ResourceListShell
+        title={t("rolebindings")}
+        count={list.filtered.length}
+        headerActions={
+          canGrant ? (
+            <Button size="sm" variant="primary" onClick={() => setGrantOpen(true)}>
+              {t("rbacWizard.grantAccessBtn")}
+            </Button>
+          ) : undefined
+        }
+        tableId="rbTbl"
       rows={list.paged}
       rowKey={(r) => `${r.ns}/${r.name}`}
       rowClassName={(r) => (list.flashedKeys.has(`${r.ns}/${r.name}`) ? "row-flash" : undefined)}
@@ -531,6 +739,13 @@ export function RoleBindingsPage() {
         { key: "age", label: t("common.age"), width: "10%", render: (r) => <span className="mono">{r.age}</span> }
       ]}
     />
+      <GrantAccessModal
+        open={grantOpen}
+        onClose={() => setGrantOpen(false)}
+        defaultScope="namespace"
+        onGranted={() => void list.query.refetch()}
+      />
+    </>
   );
 }
 
@@ -541,6 +756,9 @@ export function RoleBindingDetailPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const rbCaps = useCapabilities(resolvedNs);
+  const canUpdateRb = rbCaps.canNamespaced("rolebindings", "update");
+  const canDeleteRb = rbCaps.canNamespaced("rolebindings", "delete");
 
   const rbQuery = useQuery({ queryKey: ["rolebinding", resolvedNs, name], queryFn: () => getRoleBinding(resolvedNs, name!), enabled: Boolean(name), retry: false });
   const yamlQuery = useQuery({ queryKey: ["resource-yaml", "rolebinding", resolvedNs, name], queryFn: () => velaApi.getResourceYaml("rolebinding", name!, resolvedNs), enabled: Boolean(name), retry: false });
@@ -562,7 +780,7 @@ export function RoleBindingDetailPage() {
       </div>
       <div className="flex items-center justify-between mb-2 shrink-0 flex-wrap gap-2">
         <h1 className="text-[21px] font-bold mono">{rb.name}</h1>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>
+        {canDeleteRb && <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>}
       </div>
       <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
       <div className="tab-panel-fill">
@@ -578,7 +796,7 @@ export function RoleBindingDetailPage() {
             </div>
           </div>
         ) : (
-          <YamlEditorPanel kind="rolebinding" name={rb.name} namespace={rbNs} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? rb.resourceVersion} generation={yamlQuery.data?.generation} onApplied={() => { void rbQuery.refetch(); void yamlQuery.refetch(); }} />
+          <YamlEditorPanel kind="rolebinding" name={rb.name} namespace={rbNs} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? rb.resourceVersion} generation={yamlQuery.data?.generation} readOnly={!canUpdateRb} onApplied={() => { void rbQuery.refetch(); void yamlQuery.refetch(); }} />
         )}
       </div>
       <ConfirmDeleteDialog
@@ -610,6 +828,9 @@ export function ClusterRoleBindingsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { addToast } = useAppStore();
+  const caps = useCapabilities();
+  const canGrant = caps.canCluster("clusterrolebindings", "create") || caps.canNamespaced("rolebindings", "create");
+  const [grantOpen, setGrantOpen] = React.useState(false);
   const list = useResourceListQuery<ClusterRoleBindingItem>({
     queryKey: ["k8s", "clusterrolebindings", "CLUSTER"],
     queryFn: () => listClusterRoleBindings(),
@@ -617,10 +838,18 @@ export function ClusterRoleBindingsPage() {
   });
 
   return (
-    <ResourceListShell
-      title={t("clusterrolebindings")}
-      count={list.filtered.length}
-      tableId="crbTbl"
+    <>
+      <ResourceListShell
+        title={t("clusterrolebindings")}
+        count={list.filtered.length}
+        headerActions={
+          canGrant ? (
+            <Button size="sm" variant="primary" onClick={() => setGrantOpen(true)}>
+              {t("rbacWizard.grantAccessBtn")}
+            </Button>
+          ) : undefined
+        }
+        tableId="crbTbl"
       rows={list.paged}
       rowKey={(r) => r.name}
       rowClassName={(r) => (list.flashedKeys.has(r.name) ? "row-flash" : undefined)}
@@ -660,6 +889,13 @@ export function ClusterRoleBindingsPage() {
         { key: "age", label: t("common.age"), width: "10%", render: (r) => <span className="mono">{r.age}</span> }
       ]}
     />
+      <GrantAccessModal
+        open={grantOpen}
+        onClose={() => setGrantOpen(false)}
+        defaultScope="cluster"
+        onGranted={() => void list.query.refetch()}
+      />
+    </>
   );
 }
 
@@ -669,6 +905,10 @@ export function ClusterRoleBindingDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { addToast } = useAppStore();
+
+  const crbCaps = useCapabilities();
+  const canUpdateCrb = crbCaps.canCluster("clusterrolebindings", "update");
+  const canDeleteCrb = crbCaps.canCluster("clusterrolebindings", "delete");
 
   const crbQuery = useQuery({ queryKey: ["clusterrolebinding", name], queryFn: () => getClusterRoleBinding(name!), enabled: Boolean(name), retry: false });
   const yamlQuery = useQuery({ queryKey: ["resource-yaml", "clusterrolebinding", name], queryFn: () => velaApi.getResourceYaml("clusterrolebinding", name!), enabled: Boolean(name), retry: false });
@@ -689,7 +929,7 @@ export function ClusterRoleBindingDetailPage() {
       </div>
       <div className="flex items-center justify-between mb-2 shrink-0 flex-wrap gap-2">
         <h1 className="text-[21px] font-bold mono">{crb.name}</h1>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>
+        {canDeleteCrb && <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>}
       </div>
       <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
       <div className="tab-panel-fill">
@@ -705,7 +945,7 @@ export function ClusterRoleBindingDetailPage() {
             </div>
           </div>
         ) : (
-          <YamlEditorPanel kind="clusterrolebinding" name={crb.name} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? crb.resourceVersion} generation={yamlQuery.data?.generation} onApplied={() => { void crbQuery.refetch(); void yamlQuery.refetch(); }} />
+          <YamlEditorPanel kind="clusterrolebinding" name={crb.name} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? crb.resourceVersion} generation={yamlQuery.data?.generation} readOnly={!canUpdateCrb} onApplied={() => { void crbQuery.refetch(); void yamlQuery.refetch(); }} />
         )}
       </div>
       <ConfirmDeleteDialog
