@@ -888,6 +888,11 @@ export function PodDetailPage() {
   const [tab, setTab] = React.useState(initialTab);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const caps = useCapabilities(resolvedNs);
+  const canPodLogs = caps.canNamespaced("pods/log", "get");
+  const canPodExec = caps.canNamespaced("pods/exec", "create");
+  const canDeletePod = caps.canNamespaced("pods", "delete");
+  const canUpdatePod = caps.canNamespaced("pods", "update");
 
   React.useEffect(() => {
     const tParam = searchParams.get("tab");
@@ -913,11 +918,6 @@ export function PodDetailPage() {
   }
 
   const pod = podQuery.data;
-  const caps = useCapabilities(resolvedNs);
-  const canPodLogs = caps.canNamespaced("pods/log", "get");
-  const canPodExec = caps.canNamespaced("pods/exec", "create");
-  const canDeletePod = caps.canNamespaced("pods", "delete");
-  const canUpdatePod = caps.canNamespaced("pods", "update");
 
   if (!pod) return null;
 

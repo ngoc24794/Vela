@@ -347,37 +347,38 @@ export function GrantAccessModal({
             ))}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-1.5 items-center">
-            <Combobox
-              searchable={false}
-              value={newSubKind}
-              onChange={(v) => setNewSubKind(v as "Group" | "User" | "ServiceAccount")}
-              options={[
-                { value: "Group", label: "Group" },
-                { value: "User", label: "User" },
-                { value: "ServiceAccount", label: "ServiceAccount" }
-              ]}
-              ariaLabel="Subject Kind"
-            />
+          <div className="flex flex-wrap sm:flex-nowrap gap-1.5 items-center">
+            <div className="w-[155px] shrink-0">
+              <Combobox
+                compact
+                searchable={false}
+                value={newSubKind}
+                onChange={(v) => setNewSubKind(v as "Group" | "User" | "ServiceAccount")}
+                options={[
+                  { value: "Group", label: "Group" },
+                  { value: "User", label: "User" },
+                  { value: "ServiceAccount", label: "ServiceAccount" }
+                ]}
+                ariaLabel="Subject Kind"
+              />
+            </div>
             <Input
               value={newSubName}
               onChange={(e) => setNewSubName(e.target.value)}
               placeholder={newSubKind === "User" ? "vela:alice" : newSubKind === "Group" ? "vela:developers" : "deployer"}
-              className="mono text-[12px] md:col-span-2"
+              className="mono text-[12px] flex-1 min-w-0"
             />
-            <div className="flex gap-1">
-              {newSubKind === "ServiceAccount" && (
-                <Input
-                  value={newSubNs}
-                  onChange={(e) => setNewSubNs(e.target.value)}
-                  placeholder="ns"
-                  className="mono text-[12px]"
-                />
-              )}
-              <Button size="sm" onClick={addSubject}>
-                {t("rbacWizard.addSubject")}
-              </Button>
-            </div>
+            {newSubKind === "ServiceAccount" && (
+              <Input
+                value={newSubNs}
+                onChange={(e) => setNewSubNs(e.target.value)}
+                placeholder="ns"
+                className="mono text-[12px] w-[110px] shrink-0"
+              />
+            )}
+            <Button size="sm" className="shrink-0" onClick={addSubject}>
+              {t("rbacWizard.addSubject")}
+            </Button>
           </div>
 
           {caps.canManageUsers && (groupsQuery.data || []).length > 0 && (
