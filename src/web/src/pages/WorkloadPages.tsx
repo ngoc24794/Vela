@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isMockMode, velaApi } from "@/api/client";
 import { mapDeploymentDto, mapPodDto } from "@/api/k8sMappers";
 import { useWatchResource } from "@/api/useWatchResource";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { ResourceLink } from "@/components/k8s";
 import { Badge, Chip, StatusBadge } from "@/components/ui/Badge";
@@ -186,6 +187,11 @@ export function DeploymentDetailPage() {
 
   const dep = depQuery.data;
   const revisions = revisionsQuery.data || dep?.revisions || [];
+  const caps = useCapabilities(resolvedNs);
+  const canScaleDep = caps.canNamespaced("deployments/scale", "update") || caps.canNamespaced("deployments/scale", "patch");
+  const canPatchDep = caps.canNamespaced("deployments", "patch");
+  const canUpdateDep = caps.canNamespaced("deployments", "update");
+  const canDeleteDep = caps.canNamespaced("deployments", "delete");
 
   useWatchResource({
     kind: "Deployment",
@@ -254,33 +260,41 @@ export function DeploymentDetailPage() {
           <StatusBadge status={dep.ready === dep.desired ? "Ready" : "Pending"} />
         </div>
         <div className="flex gap-1.5 flex-wrap">
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              setReplicas(dep.desired);
-              setScalePrecondition({ resourceVersion: dep.resourceVersion, generation: dep.generation });
-              setScaleOpen(true);
-            }}
-          >
-            {t("mutations.scale")}
-          </Button>
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              setRestartPrecondition({ resourceVersion: dep.resourceVersion, generation: dep.generation });
-              setRestartOpen(true);
-            }}
-          >
-            {t("mutations.restart")}
-          </Button>
-          <Button size="sm" disabled={busy || revisions.length < 2} onClick={openRollbackDialog}>
-            {t("mutations.rollback")}
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-            {t("common.delete")}
-          </Button>
+          {canScaleDep && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setReplicas(dep.desired);
+                setScalePrecondition({ resourceVersion: dep.resourceVersion, generation: dep.generation });
+                setScaleOpen(true);
+              }}
+            >
+              {t("mutations.scale")}
+            </Button>
+          )}
+          {canPatchDep && (
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setRestartPrecondition({ resourceVersion: dep.resourceVersion, generation: dep.generation });
+                setRestartOpen(true);
+              }}
+            >
+              {t("mutations.restart")}
+            </Button>
+          )}
+          {canPatchDep && (
+            <Button size="sm" disabled={busy || revisions.length < 2} onClick={openRollbackDialog}>
+              {t("mutations.rollback")}
+            </Button>
+          )}
+          {canDeleteDep && (
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("common.delete")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -383,7 +397,7 @@ export function DeploymentDetailPage() {
                     </div>
                     {r.diff && <pre className="mono text-[11px] text-[var(--ok)] mt-1 whitespace-pre-wrap">{r.diff}</pre>}
                   </div>
-                  {!r.current && (
+                  {!r.current && canPatchDep && (
                     <Button
                       size="sm"
                       disabled={busy}
@@ -407,6 +421,7 @@ export function DeploymentDetailPage() {
             initialYaml={yamlQuery.data?.yaml || dep.yaml || ""}
             resourceVersion={yamlQuery.data ? yamlQuery.data.resourceVersion : dep.resourceVersion}
             generation={yamlQuery.data ? yamlQuery.data.generation : dep.generation}
+            readOnly={!canUpdateDep}
             onApplied={() => {
               void depQuery.refetch();
               void yamlQuery.refetch();
@@ -597,6 +612,9 @@ export function PodsPage() {
   const navigate = useNavigate();
   const { activeNs, addToast } = useAppStore();
   const lang = i18n.language === "vi" ? "vi" : "en";
+  const caps = useCapabilities(activeNs);
+  const canPodLogs = caps.canNamespaced("pods/log", "get");
+  const canPodExec = caps.canNamespaced("pods/exec", "create");
 
   const [q, setQ] = React.useState("");
   const [labelSelector, setLabelSelector] = React.useState("");
@@ -683,21 +701,29 @@ export function PodsPage() {
     { key: "ready", label: "Ready", width: "75px", render: (p: (typeof pods)[number]) => <span className="mono">{p.ready}</span> },
     { key: "restarts", label: "Restarts", width: "100px", sortKey: "restarts", render: (p: (typeof pods)[number]) => <span className="mono">{p.restarts}</span> },
     ...(showNode ? [{ key: "node", label: "Node", width: "100px", sortKey: "node", render: (p: (typeof pods)[number]) => <span className="mono">{p.node}</span> }] : []),
-    {
-      key: "actions",
-      label: "Actions",
-      width: "130px",
-      render: (p: (typeof pods)[number]) => (
-        <div className="flex gap-1.5">
-          <Button size="sm" onClick={() => navigate(`/pods/${encodeURIComponent(p.ns)}/${encodeURIComponent(p.name)}?tab=logs`)}>
-            Logs
-          </Button>
-          <Button size="sm" onClick={() => navigate(`/pods/${encodeURIComponent(p.ns)}/${encodeURIComponent(p.name)}?tab=exec`)}>
-            Exec
-          </Button>
-        </div>
-      )
-    }
+    ...(canPodLogs || canPodExec
+      ? [
+          {
+            key: "actions",
+            label: "Actions",
+            width: "130px",
+            render: (p: (typeof pods)[number]) => (
+              <div className="flex gap-1.5">
+                {canPodLogs && (
+                  <Button size="sm" onClick={() => navigate(`/pods/${encodeURIComponent(p.ns)}/${encodeURIComponent(p.name)}?tab=logs`)}>
+                    Logs
+                  </Button>
+                )}
+                {canPodExec && (
+                  <Button size="sm" onClick={() => navigate(`/pods/${encodeURIComponent(p.ns)}/${encodeURIComponent(p.name)}?tab=exec`)}>
+                    Exec
+                  </Button>
+                )}
+              </div>
+            )
+          }
+        ]
+      : [])
   ];
 
   return (
@@ -862,6 +888,11 @@ export function PodDetailPage() {
   const [tab, setTab] = React.useState(initialTab);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const caps = useCapabilities(resolvedNs);
+  const canPodLogs = caps.canNamespaced("pods/log", "get");
+  const canPodExec = caps.canNamespaced("pods/exec", "create");
+  const canDeletePod = caps.canNamespaced("pods", "delete");
+  const canUpdatePod = caps.canNamespaced("pods", "update");
 
   React.useEffect(() => {
     const tParam = searchParams.get("tab");
@@ -887,7 +918,11 @@ export function PodDetailPage() {
   }
 
   const pod = podQuery.data;
+
   if (!pod) return null;
+
+  const activePodTab =
+    (tab === "logs" && !canPodLogs) || (tab === "exec" && !canPodExec) ? "overview" : tab;
 
   return (
     <div className="page-shell-col">
@@ -902,27 +937,29 @@ export function PodDetailPage() {
           <h1 className="text-[21px] font-bold mono">{pod.name}</h1>
           <StatusBadge status={pod.status} />
         </div>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-          {t("common.delete")}
-        </Button>
+        {canDeletePod && (
+          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+            {t("common.delete")}
+          </Button>
+        )}
       </div>
 
       <Tabs
-        value={tab}
+        value={activePodTab}
         onChange={(nextTab) => {
           setTab(nextTab);
           setSearchParams({ tab: nextTab });
         }}
         items={[
           { id: "overview", label: "OVERVIEW" },
-          { id: "logs", label: "LOGS" },
-          { id: "exec", label: "EXEC" },
+          ...(canPodLogs ? [{ id: "logs", label: "LOGS" }] : []),
+          ...(canPodExec ? [{ id: "exec", label: "EXEC" }] : []),
           { id: "yaml", label: "YAML" }
         ]}
       />
 
       <div className="tab-panel-fill">
-        {tab === "overview" && (
+        {activePodTab === "overview" && (
           <div className="main-scroll grid gap-4 content-start">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="card glass">
@@ -1044,11 +1081,11 @@ export function PodDetailPage() {
           </div>
         )}
 
-        {tab === "logs" && <PodLogsPanel pod={pod} />}
+        {activePodTab === "logs" && canPodLogs && <PodLogsPanel pod={pod} />}
 
-        {tab === "exec" && <ExecTerminal pod={pod} />}
+        {activePodTab === "exec" && canPodExec && <ExecTerminal pod={pod} />}
 
-        {tab === "yaml" && (
+        {activePodTab === "yaml" && (
           <YamlEditorPanel
             kind="pod"
             name={pod.name}
@@ -1059,6 +1096,7 @@ export function PodDetailPage() {
             }
             resourceVersion={yamlQuery.data ? yamlQuery.data.resourceVersion : pod.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdatePod}
             onApplied={() => {
               void podQuery.refetch();
               void yamlQuery.refetch();

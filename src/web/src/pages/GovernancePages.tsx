@@ -1,30 +1,67 @@
 import * as React from "react";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { isMockMode, validateK8sGroup, velaApi } from "@/api/client";
+import { validateK8sGroup, velaApi } from "@/api/client";
 import { ApiError } from "@/api/http";
-import type { AuditEntry, UserItem } from "@/api/types";
+import { getGroupMembers, getSubjectAccess, getUserSessions, revokeUserSession, updateGroup, type RbacSubjectPayload } from "@/api/rbac";
+import type { AuditEntry, GroupItem, UserItem } from "@/api/types";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
+import { BindingsLookupPanel } from "@/components/rbac/BindingsLookupPanel";
+import { GrantAccessModal } from "@/components/rbac/GrantAccessModal";
 import { Badge, Chip, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Combobox } from "@/components/ui/Combobox";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { DataTable, TableFooter, TableToolbar } from "@/components/ui/DataTable";
 import { DateRangePicker } from "@/components/ui/DateRangePicker";
 import { Input } from "@/components/ui/Input";
 import { Dialog, Drawer } from "@/components/ui/Overlay";
 import { EmptyState } from "@/components/ui/Skeleton";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { formatApiErrorMessage } from "@/lib/k8sValidation";
+
+const AUDIT_KINDS = [
+  "ALL",
+  "Deployment",
+  "Pod",
+  "Secret",
+  "ConfigMap",
+  "Service",
+  "Ingress",
+  "StatefulSet",
+  "DaemonSet",
+  "ReplicaSet",
+  "Job",
+  "CronJob",
+  "Node",
+  "Namespace",
+  "PersistentVolume",
+  "PersistentVolumeClaim",
+  "StorageClass",
+  "ServiceAccount",
+  "Role",
+  "RoleBinding",
+  "ClusterRole",
+  "ClusterRoleBinding",
+  "CRD",
+  "User",
+  "Group",
+  "Session"
+] as const;
 
 export function AuditPage() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language === "vi" ? "vi" : "en";
-  const { currentUser, addToast } = useAppStore();
-  const isAdmin = currentUser.role === "vela-admin";
+  const { addToast } = useAppStore();
+  const caps = useCapabilities();
+  const isAdmin = caps.canViewAllAudit;
 
   const [q, setQ] = React.useState("");
   const [view, setView] = React.useState<"table" | "timeline">("table");
-  const [actorFilter, setActorFilter] = React.useState("ALL");
+  const [actorFilter, setActorFilter] = React.useState("");
   const [resultFilter, setResultFilter] = React.useState("ALL");
   const [kindFilter, setKindFilter] = React.useState("ALL");
   const [dateFrom, setDateFrom] = React.useState("");
@@ -41,7 +78,7 @@ export function AuditPage() {
       velaApi.getAudit({
         from: dateFrom || undefined,
         to: dateTo || undefined,
-        actor: isAdmin && actorFilter !== "ALL" ? actorFilter : undefined,
+        actor: isAdmin && actorFilter.trim() ? actorFilter.trim() : undefined,
         result: resultFilter,
         kind: kindFilter,
         q,
@@ -65,7 +102,7 @@ export function AuditPage() {
       const csv = await velaApi.exportAuditCsv({
         from: dateFrom || undefined,
         to: dateTo || undefined,
-        actor: isAdmin && actorFilter !== "ALL" ? actorFilter : undefined,
+        actor: isAdmin && actorFilter.trim() ? actorFilter.trim() : undefined,
         result: resultFilter,
         kind: kindFilter,
         q
@@ -100,14 +137,21 @@ export function AuditPage() {
               {t("audit.timeline")}
             </Button>
           </div>
-          {isAdmin && isMockMode() && (
-            <div className="flex gap-1 p-1 rounded-lg bg-[var(--glass-subtle)] border border-[var(--border)]">
-              <Button size="sm" variant={actorFilter === "ALL" ? "primary" : "ghost"} onClick={() => { setActorFilter("ALL"); setPage(1); }}>
-                {t("audit.allActors")}
-              </Button>
-              <Button size="sm" variant={actorFilter === "bob" ? "primary" : "ghost"} onClick={() => { setActorFilter("bob"); setPage(1); }}>
-                {t("audit.bobOnly")}
-              </Button>
+          {isAdmin && (
+            <div className="flex items-center gap-1.5">
+              <Input
+                id="auditActorInput"
+                value={actorFilter}
+                onChange={(e) => { setActorFilter(e.target.value); setPage(1); }}
+                placeholder={t("audit.actorFilterPlaceholder")}
+                aria-label={t("audit.actorFilterPlaceholder")}
+                className="!h-[30px] !w-[160px] mono text-[12px]"
+              />
+              {actorFilter && (
+                <Button size="sm" variant="ghost" onClick={() => { setActorFilter(""); setPage(1); }}>
+                  {t("audit.allActors")}
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -129,10 +173,9 @@ export function AuditPage() {
             <Combobox
               id="auditKindCombo"
               compact
-              searchable={false}
               value={kindFilter}
               onChange={(v) => { setKindFilter(v); setPage(1); }}
-              options={["ALL", "Deployment", "Pod", "Secret", "ConfigMap", "User"].map((k) => ({
+              options={AUDIT_KINDS.map((k) => ({
                 value: k,
                 label: `${t("audit.kindPrefix")}: ${k}`
               }))}
@@ -259,10 +302,13 @@ export function AuditPage() {
 export function UsersPage() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language === "vi" ? "vi" : "en";
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { currentUser, addToast } = useAppStore();
+  const caps = useCapabilities();
+  const canGrant = caps.canNamespaced("rolebindings", "create") || caps.canCluster("clusterrolebindings", "create");
 
-  const [tab, setTab] = React.useState<"users" | "groups" | "matrix">("users");
+  const [tab, setTab] = React.useState<"users" | "groups">("users");
   const [q, setQ] = React.useState("");
   const [roleFilter, setRoleFilter] = React.useState("ALL");
   const [statusFilter, setStatusFilter] = React.useState("ALL");
@@ -275,14 +321,56 @@ export function UsersPage() {
     queryKey: ["users", q, roleFilter, statusFilter, page, pageSize],
     queryFn: () => velaApi.getUsers({ q, role: roleFilter, status: statusFilter, page, pageSize })
   });
-  const { data: groups = [] } = useQuery({ queryKey: ["groups"], queryFn: velaApi.getGroups, enabled: !(usersError instanceof ApiError && usersError.status === 403) });
-  const { data: matrix = [] } = useQuery({ queryKey: ["permissionMatrix"], queryFn: velaApi.getPermissionMatrix });
+  const isUsersForbidden = usersError instanceof ApiError && usersError.status === 403;
+  const { data: groups = [] } = useQuery({ queryKey: ["groups"], queryFn: velaApi.getGroups, enabled: !isUsersForbidden });
 
   const [newOpen, setNewOpen] = React.useState(false);
   const [editUser, setEditUser] = React.useState<UserItem | null>(null);
   const [resetUser, setResetUser] = React.useState<UserItem | null>(null);
   const [revealedTempPwd, setRevealedTempPwd] = React.useState<string | null>(null);
   const [newGroupOpen, setNewGroupOpen] = React.useState(false);
+  const [editGroup, setEditGroup] = React.useState<GroupItem | null>(null);
+  const [egName, setEgName] = React.useState("");
+  const [egDesc, setEgDesc] = React.useState("");
+  const [egMemberIds, setEgMemberIds] = React.useState<string[]>([]);
+  const [egErr, setEgErr] = React.useState<string | null>(null);
+  const [deleteGroupTarget, setDeleteGroupTarget] = React.useState<GroupItem | null>(null);
+  const [sessionsUser, setSessionsUser] = React.useState<UserItem | null>(null);
+  const [grantOpen, setGrantOpen] = React.useState(false);
+  const [grantDefaultSubjects, setGrantDefaultSubjects] = React.useState<RbacSubjectPayload[] | undefined>(undefined);
+  const [subjectLookup, setSubjectLookup] = React.useState<{ kind: "User" | "Group"; name: string } | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  const subjectLookupQuery = useQuery({
+    queryKey: ["subject-access", subjectLookup?.kind, subjectLookup?.name],
+    queryFn: () => getSubjectAccess({ kind: subjectLookup!.kind, name: subjectLookup!.name }),
+    enabled: Boolean(subjectLookup),
+    retry: false
+  });
+
+  const allUsersQuery = useQuery({
+    queryKey: ["users", "all-for-group-members"],
+    queryFn: () => velaApi.getUsers({ page: 1, pageSize: 200 }),
+    enabled: Boolean(editGroup) && !isUsersForbidden
+  });
+  const groupMembersQuery = useQuery({
+    queryKey: ["group-members", editGroup?.id],
+    queryFn: () => getGroupMembers(editGroup!.id),
+    enabled: Boolean(editGroup?.id),
+    retry: false
+  });
+  const userSessionsQuery = useQuery({
+    queryKey: ["user-sessions", sessionsUser?.id || sessionsUser?.username],
+    queryFn: () => getUserSessions(sessionsUser!.id || sessionsUser!.username),
+    enabled: Boolean(sessionsUser),
+    retry: false
+  });
+
+  React.useEffect(() => {
+    if (groupMembersQuery.data) {
+      setEgMemberIds(groupMembersQuery.data.map((m) => m.id));
+    }
+  }, [groupMembersQuery.data]);
 
   const [nuName, setNuName] = React.useState("");
   const [nuDisplay, setNuDisplay] = React.useState("");
@@ -340,10 +428,21 @@ export function UsersPage() {
             <Button size="sm" variant={tab === "groups" ? "primary" : "ghost"} onClick={() => setTab("groups")}>
               {t("users.groupsTab")}
             </Button>
-            <Button size="sm" variant={tab === "matrix" ? "primary" : "ghost"} onClick={() => setTab("matrix")}>
-              {t("users.matrixTab")}
-            </Button>
           </div>
+          <Button size="sm" onClick={() => navigate("/my-permissions")}>
+            {t("myPermissions.nav")}
+          </Button>
+          {tab === "groups" && canGrant && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setGrantDefaultSubjects(undefined);
+                setGrantOpen(true);
+              }}
+            >
+              {t("rbacWizard.grantAccessBtn")}
+            </Button>
+          )}
           {tab === "groups" ? (
             <Button variant="primary" size="sm" onClick={() => { setNgErr(null); setNewGroupOpen(true); }}>
               {t("users.newGroup")}
@@ -356,22 +455,7 @@ export function UsersPage() {
         </div>
       </div>
 
-      {tab === "matrix" ? (
-        <DataTable
-          id="matrixTbl"
-          rows={matrix}
-          rowKey={(r) => r.resource}
-          columns={[
-            { key: "resource", label: "Resource", width: "28%", render: (r) => <span className="mono font-semibold">{r.resource}</span> },
-            ...(["get", "list", "watch", "create", "patch", "delete"] as const).map((v) => ({
-              key: v,
-              label: v,
-              width: "12%",
-              render: (r: (typeof matrix)[number]) => (r.verbs[v] ? <Badge tone="ok">✓</Badge> : <Badge tone="err">✕</Badge>)
-            }))
-          ]}
-        />
-      ) : tab === "groups" ? (
+      {tab === "groups" ? (
         <DataTable
           id="groupsTbl"
           rows={groups}
@@ -383,19 +467,46 @@ export function UsersPage() {
             {
               key: "actions",
               label: "Actions",
-              width: "12%",
+              width: "28%",
               render: (g) => (
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={async () => {
-                    await velaApi.deleteGroup(g.id);
-                    await queryClient.invalidateQueries({ queryKey: ["groups"] });
-                    addToast(`Deleted group ${g.name}`);
-                  }}
-                >
-                  {t("common.delete")}
-                </Button>
+                <div className="flex gap-1.5 flex-wrap">
+                  <Button
+                    size="sm"
+                    onClick={() => setSubjectLookup({ kind: "Group", name: g.k8sGroup })}
+                  >
+                    {t("rbacLookup.viewBindings")}
+                  </Button>
+                  {canGrant && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setGrantDefaultSubjects([{ kind: "Group", name: g.k8sGroup }]);
+                        setGrantOpen(true);
+                      }}
+                    >
+                      {t("rbacWizard.grantAccessBtn")}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEditGroup(g);
+                      setEgName(g.name);
+                      setEgDesc(g.description || "");
+                      setEgMemberIds([]);
+                      setEgErr(null);
+                    }}
+                  >
+                    {t("common.edit")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => setDeleteGroupTarget(g)}
+                  >
+                    {t("common.delete")}
+                  </Button>
+                </div>
               )
             }
           ]}
@@ -473,12 +584,22 @@ export function UsersPage() {
                       <Button size="sm" onClick={() => { setResetUser(u); setRevealedTempPwd(null); }}>
                         {t("users.resetPwd")}
                       </Button>
+                      <Button size="sm" onClick={() => setSessionsUser(u)}>
+                        {t("users.sessions")}
+                      </Button>
+                      <Button size="sm" onClick={() => setSubjectLookup({ kind: "User", name: `vela:${u.username}` })}>
+                        {t("rbacLookup.viewBindings")}
+                      </Button>
                       <Button
                         size="sm"
                         onClick={async () => {
-                          await velaApi.updateUser(u.id || u.username, { isActive: !u.active });
-                          await queryClient.invalidateQueries({ queryKey: ["users"] });
-                          addToast(`${u.username} ${u.active ? "disabled" : "enabled"}`);
+                          try {
+                            await velaApi.updateUser(u.id || u.username, { isActive: !u.active });
+                            await queryClient.invalidateQueries({ queryKey: ["users"] });
+                            addToast(`${u.username} ${u.active ? "disabled" : "enabled"}`);
+                          } catch (err) {
+                            addToast(formatApiErrorMessage(err), undefined, "err");
+                          }
                         }}
                       >
                         {u.active ? t("users.disable") : t("users.enable")}
@@ -603,10 +724,14 @@ export function UsersPage() {
               variant="primary"
               onClick={async () => {
                 if (!editUser) return;
-                await velaApi.updateUser(editUser.id || editUser.username, { displayName: euDisplay, velaRole: euRole, groupIds: euGroupIds });
-                await queryClient.invalidateQueries({ queryKey: ["users"] });
-                addToast(`Updated user ${editUser.username}`);
-                setEditUser(null);
+                try {
+                  await velaApi.updateUser(editUser.id || editUser.username, { displayName: euDisplay, velaRole: euRole, groupIds: euGroupIds });
+                  await queryClient.invalidateQueries({ queryKey: ["users"] });
+                  addToast(`Updated user ${editUser.username}`);
+                  setEditUser(null);
+                } catch (err) {
+                  addToast(formatApiErrorMessage(err), undefined, "err");
+                }
               }}
             >
               Save Changes
@@ -662,9 +787,13 @@ export function UsersPage() {
                 variant="primary"
                 onClick={async () => {
                   if (!resetUser) return;
-                  const res = await velaApi.resetUserPassword(resetUser.id || resetUser.username, rpPwd, rpMustChange);
-                  setRevealedTempPwd(res.temporaryPassword);
-                  addToast(`Password reset for ${resetUser.username}`);
+                  try {
+                    const res = await velaApi.resetUserPassword(resetUser.id || resetUser.username, rpPwd, rpMustChange);
+                    setRevealedTempPwd(res.temporaryPassword);
+                    addToast(`Password reset for ${resetUser.username}`);
+                  } catch (err) {
+                    addToast(formatApiErrorMessage(err), undefined, "err");
+                  }
                 }}
               >
                 Reset Password
@@ -759,6 +888,192 @@ export function UsersPage() {
           </div>
         </div>
       </Dialog>
+
+      {/* Edit Group & Manage Members Modal */}
+      <Dialog
+        open={Boolean(editGroup)}
+        onClose={() => setEditGroup(null)}
+        title={`${t("users.editGroup")}: ${editGroup?.name || ""}`}
+        footer={
+          <>
+            <Button onClick={() => setEditGroup(null)}>{t("common.cancel")}</Button>
+            <Button
+              variant="primary"
+              disabled={busy || !egName.trim()}
+              onClick={async () => {
+                if (!editGroup) return;
+                setBusy(true);
+                setEgErr(null);
+                try {
+                  await updateGroup(editGroup.id, {
+                    name: egName.trim(),
+                    description: egDesc.trim(),
+                    memberUserIds: egMemberIds
+                  });
+                  await queryClient.invalidateQueries({ queryKey: ["groups"] });
+                  await queryClient.invalidateQueries({ queryKey: ["users"] });
+                  addToast(t("users.groupUpdated", { name: egName.trim() }));
+                  setEditGroup(null);
+                } catch (err) {
+                  setEgErr(formatApiErrorMessage(err));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {t("common.save")}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid gap-3">
+          {egErr && <div role="alert" className="px-3 py-2 rounded-lg border border-[var(--err-bd)] bg-[var(--err-soft)] text-[var(--err)] text-[12px]">{egErr}</div>}
+          <div>
+            <label className="block text-[12px] font-semibold mb-1">{t("users.groupName")}</label>
+            <Input value={egName} onChange={(e) => setEgName(e.target.value)} />
+          </div>
+          <div>
+            <label className="block text-[12px] font-semibold mb-1">{t("users.k8sGroup")}</label>
+            <Input value={editGroup?.k8sGroup || ""} disabled className="mono opacity-75" />
+          </div>
+          <div>
+            <label className="block text-[12px] font-semibold mb-1">{t("users.description")}</label>
+            <Input value={egDesc} onChange={(e) => setEgDesc(e.target.value)} />
+          </div>
+          <div>
+            <label className="block text-[12px] font-semibold mb-1">{t("users.groupMembers")}</label>
+            {groupMembersQuery.isLoading || allUsersQuery.isLoading ? (
+              <div className="text-[12px] text-[var(--fg-muted)]">{t("common.loading")}</div>
+            ) : (
+              <div className="max-h-[180px] overflow-y-auto grid gap-1.5 p-2 rounded-lg border border-[var(--border)] bg-[var(--glass-subtle)]">
+                {(allUsersQuery.data?.items || []).map((u) => {
+                  const uid = u.id || u.username;
+                  return (
+                    <label key={uid} className="flex items-center gap-2 text-[12px] cursor-pointer">
+                      <Checkbox
+                        checked={egMemberIds.includes(uid)}
+                        onChange={(e) =>
+                          setEgMemberIds(e.target.checked ? [...egMemberIds, uid] : egMemberIds.filter((x) => x !== uid))
+                        }
+                      />
+                      <span className="mono font-semibold">{u.username}</span>
+                      <span className="text-[var(--fg-muted)]">{u.display}</span>
+                      <Badge tone="neu">{u.role}</Badge>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </Dialog>
+
+      {/* User Sessions Modal */}
+      <Dialog
+        open={Boolean(sessionsUser)}
+        onClose={() => setSessionsUser(null)}
+        title={`${t("users.sessionsTitle")}: ${sessionsUser?.username || ""}`}
+        footer={
+          <Button variant="primary" onClick={() => setSessionsUser(null)}>
+            {t("common.close")}
+          </Button>
+        }
+      >
+        <div className="grid gap-2.5 max-h-[340px] overflow-y-auto">
+          {userSessionsQuery.isLoading ? (
+            <div className="text-[12px] text-[var(--fg-muted)]">{t("common.loading")}</div>
+          ) : userSessionsQuery.isError ? (
+            <div role="alert" className="px-3 py-2 rounded-lg border border-[var(--err-bd)] bg-[var(--err-soft)] text-[var(--err)] text-[12px]">
+              {formatApiErrorMessage(userSessionsQuery.error)}
+            </div>
+          ) : (userSessionsQuery.data || []).length === 0 ? (
+            <div className="text-[12.5px] text-[var(--fg-muted)]">{t("users.noActiveSessions")}</div>
+          ) : (
+            (userSessionsQuery.data || []).map((s) => (
+              <div key={s.id} className="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--glass-subtle)] flex items-center justify-between gap-2">
+                <div className="min-w-0 text-[12px]">
+                  <div className="flex items-center gap-2">
+                    <span className="mono font-semibold truncate">{s.id}</span>
+                    {s.isCurrent && <Badge tone="ok">{t("users.currentSession")}</Badge>}
+                  </div>
+                  <div className="text-[11px] text-[var(--fg-muted)] mt-0.5">
+                    {s.ipAddress ? `${s.ipAddress} · ` : ""}
+                    {s.createdAt ? formatDateTime(s.createdAt, lang) : ""}
+                    {s.expiresAt ? ` → ${formatDateTime(s.expiresAt, lang)}` : ""}
+                  </div>
+                  {s.userAgent && <div className="text-[11px] text-[var(--fg-dim)] truncate">{s.userAgent}</div>}
+                </div>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!sessionsUser) return;
+                    setBusy(true);
+                    try {
+                      await revokeUserSession(sessionsUser.id || sessionsUser.username, s.id);
+                      await queryClient.invalidateQueries({ queryKey: ["user-sessions", sessionsUser.id || sessionsUser.username] });
+                      addToast(t("users.sessionRevoked"));
+                    } catch (err) {
+                      addToast(formatApiErrorMessage(err), undefined, "err");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {t("users.revokeSession")}
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      </Dialog>
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteGroupTarget)}
+        onClose={() => setDeleteGroupTarget(null)}
+        kind="Group"
+        name={deleteGroupTarget?.name || ""}
+        busy={busy}
+        onConfirm={async () => {
+          if (!deleteGroupTarget) return;
+          setBusy(true);
+          try {
+            await velaApi.deleteGroup(deleteGroupTarget.id);
+            await queryClient.invalidateQueries({ queryKey: ["groups"] });
+            addToast(`Deleted group ${deleteGroupTarget.name}`);
+            setDeleteGroupTarget(null);
+          } catch (err) {
+            addToast(formatApiErrorMessage(err), undefined, "err");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+
+      <GrantAccessModal
+        open={grantOpen}
+        onClose={() => setGrantOpen(false)}
+        defaultSubjects={grantDefaultSubjects}
+      />
+
+      <Drawer
+        open={Boolean(subjectLookup)}
+        onClose={() => setSubjectLookup(null)}
+        title={subjectLookup ? `${t("rbacLookup.boundRolesTitle")}: ${subjectLookup.kind}/${subjectLookup.name}` : ""}
+        closeLabel={t("common.close")}
+      >
+        <div className="main-scroll">
+          <BindingsLookupPanel
+            mode="bySubject"
+            data={subjectLookupQuery.data}
+            isLoading={subjectLookupQuery.isLoading}
+            isError={subjectLookupQuery.isError}
+            error={subjectLookupQuery.error}
+            onRetry={() => void subjectLookupQuery.refetch()}
+          />
+        </div>
+      </Drawer>
     </div>
   );
 }

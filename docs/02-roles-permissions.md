@@ -56,16 +56,18 @@ Vela defines two built-in application-level roles that govern access to **Vela's
 
 ### 3.2 Layer 2: Vela Groups -> Kubernetes RBAC Groups (`Group`)
 
-In Vela, administrators create or assign **Groups** to users. Each Vela `Group` maps 1:1 to a string sent in the `Impersonate-Group` header to `kube-apiserver`.
+In Vela, administrators create or assign **Groups** to users. Each Vela `Group` maps 1:1 to a string sent in the `Impersonate-Group` header to `kube-apiserver`. On startup, `DataSeeder` idempotently seeds 6 starter groups (and links the bootstrap `admin` user to `vela:admins` if it has zero memberships):
 
-Recommended reference groups (cluster administrators bind these in Kubernetes using `ClusterRoleBinding` / `RoleBinding`):
+| Starter Group Name | `K8sGroup` | Intended Persona | Recommended `ClusterRole` (`deploy/k8s/base/rbac-personas.yaml`) |
+|---|---|---|---|
+| `Admins` | `vela:admins` | Platform Administrator | `ClusterRoleBinding` -> `vela-platform-admin` (full operational & 3rd-party CRD access; no `impersonate`, `bind`, or `escalate`). |
+| `SRE / Operators` | `vela:sre` | SRE / Cluster Operator | `ClusterRoleBinding` -> `vela-sre-operator` (+ optional `vela-secret-reader` for break-glass secret reveal). |
+| `Developers` | `vela:developers` | Application Developer | Namespace-scoped `RoleBinding` -> `vela-namespace-developer` (full workload/config/network CRUD; no RBAC mutations). |
+| `QA / Support` | `vela:qa` | QA / Support Engineer | Namespace-scoped `RoleBinding` -> `vela-qa-tester` (read workloads + `pods/log` + `jobs:create` + `deployments:patch`; no `exec`, no `secrets`, no `delete`). |
+| `Auditors` | `vela:auditors` | Security & Compliance Auditor | `ClusterRoleBinding` -> `vela-auditor` (cluster-wide read-only including RBAC & CRDs; no `secrets`, no `exec`, no mutations). |
+| `Viewers` | `vela:viewers` | Read-Only Observer | `ClusterRoleBinding` -> built-in `view` (+ cluster reader for nodes/storage/CRDs). |
 
-| Recommended Group Name | Intended Persona | Kubernetes RBAC Binding Pattern |
-|---|---|---|
-| `vela:users` *(default base group)* | All Vela users | `ClusterRoleBinding` to a base `ClusterRole` granting `namespaces` `get`, `list`, `watch` for namespace discovery. |
-| `vela:cluster-admin` | DevOps / SRE | `ClusterRoleBinding` to built-in `cluster-admin` (or a custom cluster-wide Vela admin `ClusterRole`). |
-| `vela:developer` (or per-team e.g. `vela:team-payments`) | Application Developer | `RoleBinding` in specific namespaces (e.g., `dev`, `staging`, `payments-dev`) to a developer `ClusterRole`. |
-| `vela:viewer` | QA / Observer | `ClusterRoleBinding` (or namespace `RoleBinding`) to built-in `view` `ClusterRole` (read-only; excludes `pods/exec` and mutations). |
+In addition, Vela always prepends the base group `vela:users` to `EffectiveImpersonateGroups`, which is bound to `ClusterRole/vela-namespace-reader` (`namespaces`: `get`, `list`, `watch`) for namespace discovery.
 
 ---
 
@@ -143,13 +145,31 @@ The table below shows the **exact Kubernetes API verbs/subresources** required f
 
 ---
 
-## 7. UI & API Behavior on Permission Denial (`403 Forbidden`)
+## 7. Capability Introspection, Strict UI Gating & `403` Diagnostics
 
-- **Pre-flight UI hints (optional/best-effort)**: Vela may use Kubernetes `SelfSubjectAccessReview` (impersonated as the user) to hide or disable mutation buttons (Scale, Restart, Rollback, Edit YAML, Delete, Exec) when the user lacks permission.
-- **Authoritative Enforcement**: Even if a button is enabled or an API endpoint is called directly, Kubernetes RBAC is always authoritative. Any `403` from `kube-apiserver` is returned to the client as `403 Forbidden` with a clear, localized message (without exposing sensitive cluster internals) and **logged in the Audit Log** if it was a mutating request.
+- **Capability Introspection (`SSAR` / `SSRR`)**:
+  - `GET /api/v1/rbac/capabilities?namespace={ns}`: Evaluates `SelfSubjectRulesReview` (cached for 20s in `IMemoryCache` per user + effective groups + namespace, with `SelfSubjectAccessReview` fallback when `status.incomplete == true`) and returns a structured capability map for cluster-scoped and namespaced resources, plus `canListNamespaces`, `canManageUsers`, `canViewAllAudit`, and `canCreateAnyYaml`.
+  - `POST /api/v1/rbac/can-i`: Executes a targeted `SelfSubjectAccessReview` (`verb`, `resource`, `group?`, `subresource?`, `namespace?`, `name?`) under user impersonation.
+  - `GET /api/v1/rbac/my-permissions?namespace={ns}`: Returns the user's effective `Impersonate-User`, `EffectiveImpersonateGroups`, `resourceRules`, `nonResourceRules`, and `accessibleNamespaces` (gracefully falling back when `namespaces: list` is denied).
+- **Strict UI Hide Policy**: The frontend consumes `/api/v1/rbac/capabilities` to **completely hide** unauthorized mutation buttons (`Scale`, `Restart`, `Rollback`, `Delete`, `Trigger`, `Suspend/Resume`, `Rerun`, `Secret Reveal`, `Exec`, `+ YAML`, `Edit YAML`, RBAC create/edit/delete) and restricted navigation items (`Users` for non-`vela-admin`, cluster-scoped nav items when `list` is false).
+- **Authoritative Enforcement & Enriched `403` Diagnostics**: Kubernetes RBAC on `kube-apiserver` remains authoritative. On `403 Forbidden`, `GlobalExceptionHandler` safely parses the Kubernetes `Status.message` into `ProblemDetails.extensions.k8sDenial` (`{ verb, resource, apiGroup, namespace }`) without exposing secrets or internal URLs, and mutating/read denials are recorded in the Audit Log.
 
 ---
 
-## 8. Assumptions / Open Questions
+## 8. Structured RBAC Management & Reverse Lookup
 
-No open business questions remain on the roles and impersonation model; all key decisions (`vela:<username>` prefix, `vela:users` base namespace discovery with manual fallback, and `vela-user` self-audit visibility) are settled above.
+All RBAC write and lookup endpoints execute under `k8sFactory.CreateForUser(user)` so `kube-apiserver` enforces privilege-escalation prevention:
+
+- **Role & ClusterRole CRUD**: `POST`/`PUT` for `/api/v1/namespaces/{ns}/roles` and `/api/v1/clusterroles` (supports `?dryRun=true`, RFC 1123 name validation, `resourceNames`, and `nonResourceURLs`).
+- **RoleBinding & ClusterRoleBinding CRUD**: `POST`/`PUT` for `/api/v1/namespaces/{ns}/rolebindings` and `/api/v1/clusterrolebindings` (blocks `system:masters` binding, enforces immutable `roleRef` on `PUT`).
+- **Multi-Namespace Grant Wizard**: `POST /api/v1/rbac/grant` creates a `RoleBinding` across one or more namespaces (reporting per-namespace `created`/`error` results) or a single `ClusterRoleBinding`, auditing `rbac_grant`.
+- **Reverse Lookup**:
+  - `GET /api/v1/rbac/bindings-by-role?kind={Role|ClusterRole}&name={name}&namespace={ns?}`
+  - `GET /api/v1/rbac/subject-access?kind={User|Group|ServiceAccount}&name={name}&namespace={ns?}`
+  Both gracefully degrade with `partialAccess: true` if cluster-wide binding listing returns `403`.
+
+---
+
+## 9. Assumptions / Open Questions
+
+No open business questions remain on the roles and impersonation model; all key decisions (`vela:<username>` prefix, `vela:users` base namespace discovery with manual fallback, 6 starter personas, `vela-platform-admin` custom ClusterRole, and `vela-user` self-audit visibility) are settled above.

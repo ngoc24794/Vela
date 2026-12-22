@@ -1,12 +1,20 @@
 using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using k8s.Autorest;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Vela.Server.Errors;
 
-public sealed class GlobalExceptionHandler : IExceptionHandler
+public sealed record K8sDenialInfo(string Verb, string Resource, string ApiGroup, string? Namespace);
+
+public sealed partial class GlobalExceptionHandler : IExceptionHandler
 {
+    [GeneratedRegex(
+        @"cannot\s+(?<verb>[a-z*]+)\s+resource\s+""(?<resource>[^""]+)""\s+in\s+API\s+group\s+""(?<group>[^""]*)""(?:\s+in\s+the\s+namespace\s+""(?<ns>[^""]+)""|\s+at\s+the\s+cluster\s+scope)?",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex K8sDenialRegex();
     private readonly ILogger<GlobalExceptionHandler> _logger;
 
     public GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger)
@@ -50,6 +58,15 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         problem.Extensions["errorCode"] = errorCode;
         problem.Extensions["correlationId"] = correlationId;
 
+        if (exception is HttpOperationException k8sForbidden && statusCode == StatusCodes.Status403Forbidden)
+        {
+            var denial = TryParseK8sDenial(k8sForbidden.Response?.Content);
+            if (denial is not null)
+            {
+                problem.Extensions["k8sDenial"] = denial;
+            }
+        }
+
         httpContext.Response.StatusCode = statusCode;
         httpContext.Response.ContentType = "application/problem+json";
         await httpContext.Response.WriteAsJsonAsync(problem, cancellationToken);
@@ -69,5 +86,50 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             >= 500 => (503, "K8S_UNAVAILABLE", "Kubernetes API unavailable", "Upstream Kubernetes API error."),
             _ => (status, "K8S_ERROR", "Kubernetes API error", $"Kubernetes API returned HTTP {status}.")
         };
+    }
+
+    public static K8sDenialInfo? TryParseK8sDenial(string? responseContent)
+    {
+        if (string.IsNullOrWhiteSpace(responseContent))
+        {
+            return null;
+        }
+
+        string? message;
+        try
+        {
+            using var doc = JsonDocument.Parse(responseContent);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("message", out var msgProp) ||
+                msgProp.ValueKind != JsonValueKind.String)
+            {
+                return null;
+            }
+
+            message = msgProp.GetString();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return null;
+        }
+
+        var match = K8sDenialRegex().Match(message);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var verb = match.Groups["verb"].Value;
+        var resource = match.Groups["resource"].Value;
+        var apiGroup = match.Groups["group"].Value;
+        var nsGroup = match.Groups["ns"];
+        var ns = nsGroup.Success && !string.IsNullOrEmpty(nsGroup.Value) ? nsGroup.Value : null;
+
+        return new K8sDenialInfo(verb, resource, apiGroup, ns);
     }
 }

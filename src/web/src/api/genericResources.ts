@@ -1,6 +1,7 @@
 import { isMockMode, velaApi } from "./client";
 import { apiFetch } from "./http";
 import { mapK8sList } from "./k8sMappers";
+import { resolveTargetNamespaces } from "./rbac";
 import type { K8sListParams, K8sListResult } from "./types";
 import { formatAge } from "@/lib/format";
 
@@ -109,13 +110,9 @@ export async function listK8sResource<T = GenericK8sItem>(
     return mapK8sList(raw, mapper);
   }
 
-  let nsNames: string[] = ["default"];
-  try {
-    const nsList = await velaApi.getNamespaces({ limit: 200 });
-    if (nsList.items.length > 0) nsNames = nsList.items;
-  } catch {
-    // If namespace list is 403, fall back to "default"
-  }
+  const nsNames = await resolveTargetNamespaces(() =>
+    velaApi.getNamespaces({ limit: 200 }).then((r) => r.items)
+  );
 
   const results: PromiseSettledResult<K8sListResult<T>>[] = [];
   const batchSize = 10;

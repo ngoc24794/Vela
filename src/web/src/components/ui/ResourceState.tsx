@@ -22,6 +22,16 @@ export function ResourceErrorState({ error, onRetry }: { error: unknown; onRetry
         <div className="text-[12.5px] mt-0.5 text-[var(--fg)]">
           {apiErr?.detail || (error instanceof Error ? error.message : t("errors.UNKNOWN"))}
         </div>
+        {is403 && apiErr?.k8sDenial && (
+          <div className="text-[12px] mt-1 font-mono text-[var(--fg)] bg-[var(--glass-subtle)] border border-[var(--border)] rounded px-2 py-1 inline-block">
+            {t("errors.REQUIRED_PERMISSION", {
+              verb: apiErr.k8sDenial.verb || "*",
+              resource: apiErr.k8sDenial.resource || "*",
+              group: apiErr.k8sDenial.apiGroup || "core",
+              namespace: apiErr.k8sDenial.namespace || "cluster"
+            })}
+          </div>
+        )}
         {is403 && (
           <div className="text-[12px] mt-1 text-[var(--fg-muted)]">
             {t("errors.FORBIDDEN_K8S_HINT")}

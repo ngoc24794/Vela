@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { velaApi } from "@/api/client";
 import { mapIngressDto, mapServiceDto } from "@/api/k8sMappers";
 import { useWatchResource } from "@/api/useWatchResource";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { ResourceLink } from "@/components/k8s";
 import { Badge, Chip } from "@/components/ui/Badge";
@@ -153,6 +154,9 @@ export function ServiceDetailPage() {
     enabled: Boolean(name),
     retry: false
   });
+  const svcCaps = useCapabilities(resolvedNs);
+  const canUpdateSvc = svcCaps.canNamespaced("services", "update");
+  const canDeleteSvc = svcCaps.canNamespaced("services", "delete");
   const [tab, setTab] = React.useState("overview");
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -190,9 +194,11 @@ export function ServiceDetailPage() {
           <h1 className="text-[21px] font-bold mono">{svc.name}</h1>
           <Badge tone="ok">{svc.type}</Badge>
         </div>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-          {t("common.delete")}
-        </Button>
+        {canDeleteSvc && (
+          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+            {t("common.delete")}
+          </Button>
+        )}
       </div>
       <Tabs
         value={tab}
@@ -274,6 +280,7 @@ export function ServiceDetailPage() {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data ? yamlQuery.data.resourceVersion : svc.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdateSvc}
             onApplied={() => {
               void svcQuery.refetch();
               void yamlQuery.refetch();
@@ -461,6 +468,9 @@ export function IngressDetailPage() {
     queryFn: () => velaApi.getIngresses({ namespace: resolvedNs }),
     retry: false
   });
+  const ingCaps = useCapabilities(resolvedNs);
+  const canUpdateIng = ingCaps.canNamespaced("ingresses", "update");
+  const canDeleteIng = ingCaps.canNamespaced("ingresses", "delete");
   const [tab, setTab] = React.useState("overview");
   const [renewOpen, setRenewOpen] = React.useState(false);
   const [cmOpen, setCmOpen] = React.useState(false);
@@ -507,9 +517,11 @@ export function IngressDetailPage() {
           <Badge tone="neu">{ing.className}</Badge>
           {ing.tlsSecret !== "-" && <Badge tone="ok">TLS: {ing.tlsSecret}</Badge>}
         </div>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-          {t("common.delete")}
-        </Button>
+        {canDeleteIng && (
+          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+            {t("common.delete")}
+          </Button>
+        )}
       </div>
       <Tabs
         value={tab}
@@ -592,6 +604,7 @@ export function IngressDetailPage() {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data ? yamlQuery.data.resourceVersion : ing.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdateIng}
             onApplied={() => {
               void ingQuery.refetch();
               void yamlQuery.refetch();

@@ -8,12 +8,12 @@ import {
   MOCK_INGRESSES,
   MOCK_NAMESPACES,
   MOCK_NODES,
-  MOCK_PERMISSION_MATRIX,
   MOCK_PODS,
   MOCK_SECRETS,
   MOCK_SERVICES,
   MOCK_USERS
 } from "./mockData";
+import { resolveTargetNamespaces } from "./rbac";
 import type {
   AuditEntry,
   AuthPreferences,
@@ -32,7 +32,6 @@ import type {
   K8sListResult,
   OverviewSummary,
   PaginatedResult,
-  PermissionMatrixRow,
   PodItem,
   RenewTlsSecretRequest,
   ResourceYamlResult,
@@ -148,7 +147,6 @@ export interface VelaApiClient {
   getAudit(params?: AuditQueryParams): Promise<PaginatedResult<AuditEntry>>;
   exportAuditCsv(params?: AuditQueryParams): Promise<string>;
   addAudit(entry: Omit<AuditEntry, "id" | "time">): Promise<void>;
-  getPermissionMatrix(): Promise<PermissionMatrixRow[]>;
 
   // M2 Real Kubernetes resources (read-only)
   getOverview(namespace?: string): Promise<OverviewSummary>;
@@ -299,13 +297,9 @@ async function listAcrossNamespaces<T>(
     return mapK8sList(raw, mapper);
   }
 
-  let nsNames: string[] = ["default"];
-  try {
-    const nsList = await velaApi.getNamespaces({ limit: 200 });
-    if (nsList.items.length > 0) nsNames = nsList.items;
-  } catch {
-    // If namespace list is 403, fall back to "default"
-  }
+  const nsNames = await resolveTargetNamespaces(() =>
+    velaApi.getNamespaces({ limit: 200 }).then((r) => r.items)
+  );
 
   const results: PromiseSettledResult<K8sListResult<T>>[] = [];
   const batchSize = 10;
@@ -653,10 +647,6 @@ export const velaApi: VelaApiClient = {
 
   async addAudit(entry) {
     auditStore.unshift({ ...entry, id: `a-${Date.now()}`, time: new Date().toISOString() });
-  },
-
-  async getPermissionMatrix() {
-    return [...MOCK_PERMISSION_MATRIX];
   },
 
   // M2 Real Kubernetes Resources

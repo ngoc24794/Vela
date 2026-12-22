@@ -101,7 +101,7 @@ public static class RbacMappers
         creationTimestamp = cr.Metadata?.CreationTimestamp,
         ruleCount = cr.Rules?.Count ?? 0,
         rules = MapRules(cr.Rules),
-        aggregationRule = cr.AggregationRule,
+        aggregationRule = MapAggregationRule(cr.AggregationRule),
         labels = cr.Metadata?.Labels ?? new Dictionary<string, string>(),
         annotations = cr.Metadata?.Annotations ?? new Dictionary<string, string>()
     };
@@ -136,8 +136,24 @@ public static class RbacMappers
             apiGroups = r.ApiGroups ?? [],
             resources = r.Resources ?? [],
             resourceNames = r.ResourceNames ?? [],
+            nonResourceURLs = r.NonResourceURLs ?? [],
             verbs = r.Verbs ?? []
         }).ToArray();
+
+    private static object? MapAggregationRule(V1AggregationRule? agg) =>
+        agg is null ? null : new
+        {
+            clusterRoleSelectors = (agg.ClusterRoleSelectors ?? []).Select(s => new
+            {
+                matchLabels = s.MatchLabels ?? new Dictionary<string, string>(),
+                matchExpressions = (s.MatchExpressions ?? []).Select(e => new
+                {
+                    key = e.Key,
+                    @operator = e.OperatorProperty,
+                    values = e.Values ?? []
+                }).ToArray()
+            }).ToArray()
+        };
 
     private static object? MapRoleRef(V1RoleRef? roleRef) =>
         roleRef is null ? null : new

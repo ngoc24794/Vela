@@ -96,6 +96,7 @@ export const RESOURCE_NAV_ITEMS: ResourceNavItem[] = [
   { id: "crds", labelKey: "crds", to: "/crds", kind: "CustomResourceDefinition", plural: "crds", scope: "cluster", group: "customResources", aliases: ["crd", "crds", "customresourcedefinition"], implemented: true },
 
   // Governance
+  { id: "my-permissions", labelKey: "myPermissions.nav", to: "/my-permissions", scope: "cluster", group: "governance", aliases: ["permissions", "my-permissions", "can-i", "rbac", "whoami"], implemented: true },
   { id: "audit", labelKey: "auditLog", to: "/audit", scope: "cluster", group: "governance", aliases: ["audit", "log"], implemented: true },
   { id: "users", labelKey: "usersAdmin", to: "/users", scope: "cluster", group: "governance", aliases: ["users", "admin", "rbac"], implemented: true }
 ];

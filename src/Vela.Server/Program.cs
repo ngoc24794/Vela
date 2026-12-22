@@ -99,6 +99,7 @@ else
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddOpenApi();
+builder.Services.AddMemoryCache();
 builder.Services.AddSignalR();
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 
@@ -118,6 +119,7 @@ builder.Services.AddSingleton<WatchSubscriptionManager>();
 builder.Services.AddSingleton<StreamLimiter>();
 builder.Services.AddSingleton<SecretRevealRateLimiter>();
 builder.Services.AddScoped<YamlApplyService>();
+builder.Services.AddScoped<RbacCapabilityService>();
 
 var app = builder.Build();
 
@@ -165,6 +167,9 @@ app.MapNetworkingReadEndpoints();
 app.MapStorageReadEndpoints();
 app.MapPolicyReadEndpoints();
 app.MapRbacReadEndpoints();
+app.MapRbacCapabilityEndpoints();
+app.MapRbacMutationEndpoints();
+app.MapRbacLookupEndpoints();
 app.MapClusterExtReadEndpoints();
 app.MapCustomResourceEndpoints();
 app.MapWorkloadMutationEndpoints();

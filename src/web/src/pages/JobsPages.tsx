@@ -16,6 +16,7 @@ import {
   type CronJobItem,
   type JobItem
 } from "@/api/workloadsExt";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { ResourceLink, ResourceListShell, useResourceListQuery } from "@/components/k8s";
 import { Badge, Chip, StatusBadge } from "@/components/ui/Badge";
@@ -153,6 +154,10 @@ export function JobDetailPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const jobCaps = useCapabilities(resolvedNs);
+  const canCreateJob = jobCaps.canNamespaced("jobs", "create");
+  const canUpdateJob = jobCaps.canNamespaced("jobs", "update");
+  const canDeleteJob = jobCaps.canNamespaced("jobs", "delete");
 
   const jobQuery = useQuery({
     queryKey: ["job", resolvedNs, name],
@@ -242,12 +247,16 @@ export function JobDetailPage() {
           <StatusBadge status={job.status === "Complete" ? "Ready" : job.status === "Active" ? "Pending" : job.status} />
         </div>
         <div className="flex gap-1.5 flex-wrap">
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleRerun()}>
-            {t("workloads.rerun")}
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-            {t("common.delete")}
-          </Button>
+          {canCreateJob && (
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleRerun()}>
+              {t("workloads.rerun")}
+            </Button>
+          )}
+          {canDeleteJob && (
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("common.delete")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -324,6 +333,7 @@ export function JobDetailPage() {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data?.resourceVersion ?? job.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdateJob}
             onApplied={() => {
               void jobQuery.refetch();
               void yamlQuery.refetch();
@@ -457,6 +467,11 @@ export function CronJobDetailPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const cjCaps = useCapabilities(resolvedNs);
+  const canTriggerCj = cjCaps.canNamespaced("jobs", "create");
+  const canPatchCj = cjCaps.canNamespaced("cronjobs", "patch");
+  const canUpdateCj = cjCaps.canNamespaced("cronjobs", "update");
+  const canDeleteCj = cjCaps.canNamespaced("cronjobs", "delete");
 
   const cjQuery = useQuery({
     queryKey: ["cronjob", resolvedNs, name],
@@ -555,15 +570,21 @@ export function CronJobDetailPage() {
           </Badge>
         </div>
         <div className="flex gap-1.5 flex-wrap">
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleTrigger()}>
-            {t("workloads.triggerNow")}
-          </Button>
-          <Button size="sm" disabled={busy} onClick={() => void handleToggleSuspend()}>
-            {cj.suspend ? t("workloads.resume") : t("workloads.suspend")}
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-            {t("common.delete")}
-          </Button>
+          {canTriggerCj && (
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleTrigger()}>
+              {t("workloads.triggerNow")}
+            </Button>
+          )}
+          {canPatchCj && (
+            <Button size="sm" disabled={busy} onClick={() => void handleToggleSuspend()}>
+              {cj.suspend ? t("workloads.resume") : t("workloads.suspend")}
+            </Button>
+          )}
+          {canDeleteCj && (
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("common.delete")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -622,6 +643,7 @@ export function CronJobDetailPage() {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data?.resourceVersion ?? cj.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdateCj}
             onApplied={() => {
               void cjQuery.refetch();
               void yamlQuery.refetch();

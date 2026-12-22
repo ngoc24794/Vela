@@ -17,6 +17,7 @@ import {
   type CrdItem,
   type CustomResourceItem
 } from "@/api/customResources";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { ResourceListShell, useResourceListQuery } from "@/components/k8s";
 import { Badge, Chip, StatusBadge } from "@/components/ui/Badge";
@@ -154,6 +155,9 @@ export function CrdDetailPage() {
     retry: false
   });
 
+  const crdCaps = useCapabilities();
+  const canUpdateCrd = crdCaps.canCluster("crds", "update");
+  const canDeleteCrd = crdCaps.canCluster("crds", "delete");
   const [tab, setTab] = React.useState("overview");
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -189,9 +193,11 @@ export function CrdDetailPage() {
           >
             {t("crdPage.browseInstances")}
           </Button>
-          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-            {t("common.delete")}
-          </Button>
+          {canDeleteCrd && (
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("common.delete")}
+            </Button>
+          )}
         </div>
       </div>
       <Tabs
@@ -241,6 +247,7 @@ export function CrdDetailPage() {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data?.resourceVersion ?? crd.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdateCrd}
             onApplied={() => {
               void crdQuery.refetch();
               void yamlQuery.refetch();
@@ -280,6 +287,7 @@ export function CustomResourcesPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const crdName = searchParams.get("crd") || `${plural}.${group}`;
+  const crListCaps = useCapabilities(activeNs);
 
   const crdQuery = useQuery({
     queryKey: ["crd", crdName],
@@ -372,9 +380,11 @@ export function CustomResourcesPage() {
             <Button size="sm" onClick={() => navigate("/crds")}>
               ← {t("crds")}
             </Button>
-            <Button size="sm" variant="primary" onClick={openCreateModal}>
-              {t("crdPage.createCrYaml")}
-            </Button>
+            {crListCaps.canCreateAnyYaml && (
+              <Button size="sm" variant="primary" onClick={openCreateModal}>
+                {t("crdPage.createCrYaml")}
+              </Button>
+            )}
           </div>
         }
         tableId="crsTbl"
@@ -491,6 +501,8 @@ export function CustomResourceDetailPage() {
     retry: false
   });
 
+  const crInstCaps = useCapabilities(nsParam);
+  const canMutateCr = crInstCaps.canCreateAnyYaml;
   const [tab, setTab] = React.useState("overview");
   const [yamlDraft, setYamlDraft] = React.useState("");
   const [yamlErr, setYamlErr] = React.useState<string | null>(null);
@@ -527,9 +539,11 @@ export function CustomResourceDetailPage() {
           <Badge tone="neu">{cr.crKind}</Badge>
           {cr.ns && <Badge tone="neu">{cr.ns}</Badge>}
         </div>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-          {t("common.delete")}
-        </Button>
+        {canMutateCr && (
+          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+            {t("common.delete")}
+          </Button>
+        )}
       </div>
       <Tabs
         value={tab}
@@ -559,47 +573,49 @@ export function CustomResourceDetailPage() {
           <div className="card glass fill-card gap-2.5">
             <div className="flex items-center justify-between shrink-0 flex-wrap gap-2">
               <span className="mono text-[12px] text-[var(--fg-muted)]">{cr.apiVersion} · {cr.crKind}</span>
-              <div className="flex gap-1.5">
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    setYamlErr(null);
-                    try {
-                      await applyCustomResourceYaml(group, version, plural, cr.name, yamlDraft, true, nsParam, cr.resourceVersion);
-                      addToast(t("yaml.dryRunOk"));
-                    } catch (err) {
-                      setYamlErr(formatApiErrorMessage(err));
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {t("yaml.dryRunBtn")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    setYamlErr(null);
-                    try {
-                      await applyCustomResourceYaml(group, version, plural, cr.name, yamlDraft, false, nsParam, cr.resourceVersion);
-                      addToast(t("yaml.applied"));
-                      void crQuery.refetch();
-                      void yamlQuery.refetch();
-                    } catch (err) {
-                      setYamlErr(formatApiErrorMessage(err));
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {t("yaml.apply")}
-                </Button>
-              </div>
+              {canMutateCr && (
+                <div className="flex gap-1.5">
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setYamlErr(null);
+                      try {
+                        await applyCustomResourceYaml(group, version, plural, cr.name, yamlDraft, true, nsParam, cr.resourceVersion);
+                        addToast(t("yaml.dryRunOk"));
+                      } catch (err) {
+                        setYamlErr(formatApiErrorMessage(err));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {t("yaml.dryRunBtn")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setYamlErr(null);
+                      try {
+                        await applyCustomResourceYaml(group, version, plural, cr.name, yamlDraft, false, nsParam, cr.resourceVersion);
+                        addToast(t("yaml.applied"));
+                        void crQuery.refetch();
+                        void yamlQuery.refetch();
+                      } catch (err) {
+                        setYamlErr(formatApiErrorMessage(err));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {t("yaml.apply")}
+                  </Button>
+                </div>
+              )}
             </div>
             {yamlErr && (
               <div role="alert" className="px-3 py-2 rounded-lg border border-[var(--err-bd)] bg-[var(--err-soft)] text-[var(--err)] text-[12.5px] shrink-0">
@@ -607,7 +623,7 @@ export function CustomResourceDetailPage() {
               </div>
             )}
             <div className="flex-1 min-h-0 rounded-lg border border-[var(--border)] overflow-hidden flex flex-col">
-              <CodeEditor value={yamlDraft} onChange={setYamlDraft} language="yaml" />
+              <CodeEditor value={yamlDraft} onChange={setYamlDraft} language="yaml" readOnly={!canMutateCr} />
             </div>
           </div>
         )}

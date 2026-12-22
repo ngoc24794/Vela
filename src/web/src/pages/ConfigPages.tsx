@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { velaApi } from "@/api/client";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { Badge, Chip } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -88,6 +89,8 @@ export function ConfigMapsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
+  const caps = useCapabilities(activeNs);
+  const canCreateCm = caps.canNamespaced("configmaps", "create");
 
   const cmQuery = useQuery({
     queryKey: ["configmaps", activeNs],
@@ -138,9 +141,11 @@ export function ConfigMapsPage() {
           <h1 className="text-[21px] font-bold">{t("configmaps")}</h1>
           <Badge tone="neu">{filtered.length}</Badge>
         </div>
-        <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-          {t("config.createConfigMap")}
-        </Button>
+        {canCreateCm && (
+          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+            {t("config.createConfigMap")}
+          </Button>
+        )}
       </div>
 
       <TableToolbar
@@ -282,6 +287,9 @@ export function SecretsPage() {
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
+  const secCaps = useCapabilities(activeNs);
+  const canCreateSec = secCaps.canNamespaced("secrets", "create");
+  const canUpdateSec = secCaps.canNamespaced("secrets", "update");
 
   const secQuery = useQuery({
     queryKey: ["secrets", activeNs],
@@ -457,23 +465,27 @@ export function SecretsPage() {
           <Badge tone="neu">{filtered.length}</Badge>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            size="sm"
-            onClick={() => {
-              setRenewTarget(null);
-              setRenewOpen(true);
-            }}
-          >
-            {t("tls.renewByDomain")}
-          </Button>
-          {cmStatus?.installed && cmIssuers.length > 0 && (
+          {canUpdateSec && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setRenewTarget(null);
+                setRenewOpen(true);
+              }}
+            >
+              {t("tls.renewByDomain")}
+            </Button>
+          )}
+          {canCreateSec && cmStatus?.installed && cmIssuers.length > 0 && (
             <Button size="sm" onClick={() => setCmIssueOpen(true)}>
               {t("tls.issueLetsEncrypt")}
             </Button>
           )}
-          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-            {t("config.createSecret")}
-          </Button>
+          {canCreateSec && (
+            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+              {t("config.createSecret")}
+            </Button>
+          )}
         </div>
       </div>
       <TableToolbar
@@ -594,7 +606,7 @@ export function SecretsPage() {
                   <Button size="sm" onClick={() => navigate(`/secrets/${encodeURIComponent(s.ns)}/${encodeURIComponent(s.name)}`)}>
                     Inspect
                   </Button>
-                  {s.type === "kubernetes.io/tls" && (
+                  {canUpdateSec && s.type === "kubernetes.io/tls" && (
                     <Button
                       size="sm"
                       variant="primary"
@@ -924,6 +936,11 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
   const lang = i18n.language === "vi" ? "vi" : "en";
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const detailCaps = useCapabilities(resolvedNs);
+  const plural = isSecret ? "secrets" : "configmaps";
+  const canRevealSecret = isSecret ? detailCaps.canNamespaced("secrets", "get") : true;
+  const canUpdateConfig = detailCaps.canNamespaced(plural, "update");
+  const canDeleteConfig = detailCaps.canNamespaced(plural, "delete");
 
   const cmQuery = useQuery({
     queryKey: ["configmap", resolvedNs, name],
@@ -1146,9 +1163,11 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
               <div className="h-full rounded-full bg-[var(--ok)]" style={{ width: `${Math.max(6, quotaPct)}%` }} />
             </div>
           </div>
-          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-            {t("common.delete")}
-          </Button>
+          {canDeleteConfig && (
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("common.delete")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1170,7 +1189,7 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data ? yamlQuery.data.resourceVersion : item.resourceVersion}
             generation={yamlQuery.data?.generation}
-            readOnly={isSecret}
+            readOnly={isSecret || !canUpdateConfig}
             onApplied={() => {
               void activeQuery.refetch();
               void yamlQuery.refetch();
@@ -1200,12 +1219,12 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {!isImmutable && (
+                  {!isImmutable && canUpdateConfig && (
                     <Button size="sm" variant="primary" onClick={() => setRenewOpen(true)}>
                       {t("tls.renewAction")}
                     </Button>
                   )}
-                  {managedCmCert && cmIssuers.length > 0 && (
+                  {canUpdateConfig && managedCmCert && cmIssuers.length > 0 && (
                     <Button size="sm" onClick={() => setCmEditOpen(true)}>
                       {t("tls.editDomains")}
                     </Button>
@@ -1250,19 +1269,21 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
               placeholder={`Filter keys (${Object.keys(draft).length})...`}
               className="text-[12.5px] flex-1"
             />
-            <Button
-              size="sm"
-              aria-label="New key"
-              disabled={isImmutable}
-              onClick={() => {
-                setNewKeyInput("");
-                setNewKeyVal("");
-                setNewKeyErr(null);
-                setNewKeyOpen((v) => !v);
-              }}
-            >
-              +
-            </Button>
+            {canUpdateConfig && (
+              <Button
+                size="sm"
+                aria-label="New key"
+                disabled={isImmutable}
+                onClick={() => {
+                  setNewKeyInput("");
+                  setNewKeyVal("");
+                  setNewKeyErr(null);
+                  setNewKeyOpen((v) => !v);
+                }}
+              >
+                +
+              </Button>
+            )}
           </div>
           {newKeyOpen && (
             <div className="mb-2 p-2 rounded-lg border border-[var(--border)] bg-[var(--glass-subtle)] grid gap-1.5">
@@ -1350,11 +1371,11 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
                         <Button size="sm" onClick={() => hideKey(selKey)}>
                           {t("common.hide")} ({rem}s)
                         </Button>
-                      ) : (
+                      ) : canRevealSecret ? (
                         <Button size="sm" variant="primary" onClick={() => setRevealConfirmKey(selKey)}>
                           {t("common.reveal")}
                         </Button>
-                      )}
+                      ) : null}
                       {rem > 0 && (
                         <Button
                           size="sm"
@@ -1378,19 +1399,21 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
                       {t("common.copy")}
                     </Button>
                   )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={isImmutable}
-                    onClick={() => {
-                      const next = { ...draft };
-                      delete next[selKey];
-                      setDraft(next);
-                      hideKey(selKey);
-                    }}
-                  >
-                    {t("common.delete")}
-                  </Button>
+                  {canUpdateConfig && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={isImmutable}
+                      onClick={() => {
+                        const next = { ...draft };
+                        delete next[selKey];
+                        setDraft(next);
+                        hideKey(selKey);
+                      }}
+                    >
+                      {t("common.delete")}
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -1499,54 +1522,56 @@ export function ConfigDetailPage({ isSecret }: { isSecret: boolean }) {
         </div>
       </div>
 
-      <div className="mt-2.5 px-3.5 py-2 rounded-[10px] border border-[var(--border)] bg-[var(--glass-subtle)] flex items-center justify-between shrink-0">
-        <span className="text-[12.5px] text-[var(--fg-muted)]">
-          {dirtyCount > 0 ? `${pluralize(lang, dirtyCount, "unsaved change", "unsaved changes", "thay đổi chưa lưu")}` : "No unsaved changes"}
-        </span>
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            disabled={dirtyCount === 0}
-            onClick={() => {
-              setDraft({ ...item.data });
-              setRevealedValues({});
-              setRevealedTimers({});
-            }}
-          >
-            Discard
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={isImmutable || dirtyCount === 0 || busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                if (isSecret) {
-                  const fieldsToSave: Record<string, string> = {};
-                  for (const k of Object.keys(draft)) {
-                    if (k in revealedValues) fieldsToSave[k] = revealedValues[k];
+      {canUpdateConfig && (
+        <div className="mt-2.5 px-3.5 py-2 rounded-[10px] border border-[var(--border)] bg-[var(--glass-subtle)] flex items-center justify-between shrink-0">
+          <span className="text-[12.5px] text-[var(--fg-muted)]">
+            {dirtyCount > 0 ? `${pluralize(lang, dirtyCount, "unsaved change", "unsaved changes", "thay đổi chưa lưu")}` : "No unsaved changes"}
+          </span>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={dirtyCount === 0}
+              onClick={() => {
+                setDraft({ ...item.data });
+                setRevealedValues({});
+                setRevealedTimers({});
+              }}
+            >
+              Discard
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={isImmutable || dirtyCount === 0 || busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  if (isSecret) {
+                    const fieldsToSave: Record<string, string> = {};
+                    for (const k of Object.keys(draft)) {
+                      if (k in revealedValues) fieldsToSave[k] = revealedValues[k];
+                    }
+                    const updated = await velaApi.saveSecret(item.ns, item.name, (item as { type: string }).type, fieldsToSave, item.resourceVersion);
+                    queryClient.setQueryData(["secret", item.ns, item.name], updated);
+                  } else {
+                    const updated = await velaApi.saveConfigMap(item.ns, item.name, draft, item.resourceVersion);
+                    queryClient.setQueryData(["configmap", item.ns, item.name], updated);
                   }
-                  const updated = await velaApi.saveSecret(item.ns, item.name, (item as { type: string }).type, fieldsToSave, item.resourceVersion);
-                  queryClient.setQueryData(["secret", item.ns, item.name], updated);
-                } else {
-                  const updated = await velaApi.saveConfigMap(item.ns, item.name, draft, item.resourceVersion);
-                  queryClient.setQueryData(["configmap", item.ns, item.name], updated);
+                  await queryClient.invalidateQueries({ queryKey: [isSecret ? "secret" : "configmap", item.ns, item.name] });
+                  await queryClient.invalidateQueries({ queryKey: [isSecret ? "secrets" : "configmaps"] });
+                  addToast(`Saved ${item.name}`);
+                } catch (err) {
+                  addToast(formatApiErrorMessage(err), undefined, "err");
+                } finally {
+                  setBusy(false);
                 }
-                await queryClient.invalidateQueries({ queryKey: [isSecret ? "secret" : "configmap", item.ns, item.name] });
-                await queryClient.invalidateQueries({ queryKey: [isSecret ? "secrets" : "configmaps"] });
-                addToast(`Saved ${item.name}`);
-              } catch (err) {
-                addToast(formatApiErrorMessage(err), undefined, "err");
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {t("common.save")}
-          </Button>
+              }}
+            >
+              {t("common.save")}
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
         </>
       )}
 

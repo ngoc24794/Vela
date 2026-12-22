@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { getK8sResource, listK8sResource, mapGenericK8sItem, type GenericK8sItem } from "@/api/genericResources";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { Chip } from "@/components/ui/Badge";
 import type { ColumnDef } from "@/components/ui/DataTable";
@@ -44,6 +45,11 @@ export function GenericResourcePage<T extends GenericK8sItem = GenericK8sItem>({
   const { activeNs, addToast } = useAppStore();
   const mapper = config.mapper ?? (mapGenericK8sItem as (raw: unknown) => T);
   const nsParam = config.scope === "cluster" ? undefined : activeNs;
+  const caps = useCapabilities(nsParam);
+  const capScope = config.scope === "cluster" ? "cluster" : "namespaced";
+  const canCreate = Boolean(config.creatable && caps.can(config.plural, "create", capScope));
+  const canDelete = Boolean((config.deletable ?? true) && caps.can(config.plural, "delete", capScope));
+  const canUpdate = Boolean((config.editableYaml ?? true) && caps.can(config.plural, "update", capScope));
 
   const [selected, setSelected] = React.useState<T | null>(null);
 
@@ -101,7 +107,7 @@ export function GenericResourcePage<T extends GenericK8sItem = GenericK8sItem>({
       <ResourceListShell
         title={t(config.titleKey)}
         count={list.filtered.length}
-        onCreateYaml={config.creatable && onOpenCreateYaml ? () => onOpenCreateYaml(config.kind) : undefined}
+        onCreateYaml={canCreate && onOpenCreateYaml ? () => onOpenCreateYaml(config.kind) : undefined}
         tableId={config.tableId}
         columns={columnsWithLink}
         rows={list.paged}
@@ -152,8 +158,8 @@ export function GenericResourcePage<T extends GenericK8sItem = GenericK8sItem>({
         onClose={() => setSelected(null)}
         kind={config.kind}
         item={selected}
-        deletable={config.deletable ?? true}
-        editableYaml={config.editableYaml ?? true}
+        deletable={canDelete}
+        editableYaml={canUpdate}
         fields={config.detailFields}
         sections={config.detailSections}
         onDeleted={() => void list.query.refetch()}

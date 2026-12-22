@@ -18,6 +18,7 @@ import {
   type ReplicaSetItem,
   type StatefulSetItem
 } from "@/api/workloadsExt";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import {
   GenericResourcePage,
@@ -137,6 +138,11 @@ export function StatefulSetDetailPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const caps = useCapabilities(resolvedNs);
+  const canScaleSts = caps.canNamespaced("statefulsets/scale", "update") || caps.canNamespaced("statefulsets/scale", "patch");
+  const canPatchSts = caps.canNamespaced("statefulsets", "patch");
+  const canUpdateSts = caps.canNamespaced("statefulsets", "update");
+  const canDeleteSts = caps.canNamespaced("statefulsets", "delete");
 
   const stsQuery = useQuery({
     queryKey: ["statefulset", resolvedNs, name],
@@ -245,22 +251,28 @@ export function StatefulSetDetailPage() {
           <StatusBadge status={sts.readyReplicas === sts.replicas ? "Ready" : "Pending"} />
         </div>
         <div className="flex gap-1.5 flex-wrap">
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              setReplicas(sts.replicas);
-              setScaleOpen(true);
-            }}
-          >
-            {t("mutations.scale")}
-          </Button>
-          <Button size="sm" disabled={busy} onClick={() => setRestartOpen(true)}>
-            {t("mutations.restart")}
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-            {t("common.delete")}
-          </Button>
+          {canScaleSts && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setReplicas(sts.replicas);
+                setScaleOpen(true);
+              }}
+            >
+              {t("mutations.scale")}
+            </Button>
+          )}
+          {canPatchSts && (
+            <Button size="sm" disabled={busy} onClick={() => setRestartOpen(true)}>
+              {t("mutations.restart")}
+            </Button>
+          )}
+          {canDeleteSts && (
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("common.delete")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -352,6 +364,7 @@ export function StatefulSetDetailPage() {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data?.resourceVersion ?? sts.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdateSts}
             onApplied={() => {
               void stsQuery.refetch();
               void yamlQuery.refetch();
@@ -507,6 +520,10 @@ export function DaemonSetDetailPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const dsCaps = useCapabilities(resolvedNs);
+  const canPatchDs = dsCaps.canNamespaced("daemonsets", "patch");
+  const canUpdateDs = dsCaps.canNamespaced("daemonsets", "update");
+  const canDeleteDs = dsCaps.canNamespaced("daemonsets", "delete");
 
   const dsQuery = useQuery({
     queryKey: ["daemonset", resolvedNs, name],
@@ -598,12 +615,16 @@ export function DaemonSetDetailPage() {
           <StatusBadge status={ds.numberReady === ds.desiredNumberScheduled ? "Ready" : "Pending"} />
         </div>
         <div className="flex gap-1.5 flex-wrap">
-          <Button size="sm" disabled={busy} onClick={() => setRestartOpen(true)}>
-            {t("mutations.restart")}
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-            {t("common.delete")}
-          </Button>
+          {canPatchDs && (
+            <Button size="sm" disabled={busy} onClick={() => setRestartOpen(true)}>
+              {t("mutations.restart")}
+            </Button>
+          )}
+          {canDeleteDs && (
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {t("common.delete")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -680,6 +701,7 @@ export function DaemonSetDetailPage() {
             initialYaml={yamlQuery.data?.yaml || ""}
             resourceVersion={yamlQuery.data?.resourceVersion ?? ds.resourceVersion}
             generation={yamlQuery.data?.generation}
+            readOnly={!canUpdateDs}
             onApplied={() => {
               void dsQuery.refetch();
               void yamlQuery.refetch();

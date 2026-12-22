@@ -60,6 +60,7 @@ export interface RbacRuleDto {
   apiGroups: string[];
   resources: string[];
   resourceNames: string[];
+  nonResourceURLs?: string[];
   verbs: string[];
 }
 
@@ -68,9 +69,17 @@ export interface RoleItem extends GenericK8sItem {
   rules: RbacRuleDto[];
 }
 
+export interface AggregationSelectorDto {
+  matchLabels?: Record<string, string>;
+  matchExpressions?: { key: string; operator: string; values?: string[] }[];
+}
+
 export interface ClusterRoleItem extends GenericK8sItem {
   ruleCount: number;
   rules: RbacRuleDto[];
+  aggregationRule?: {
+    clusterRoleSelectors?: AggregationSelectorDto[];
+  } | null;
 }
 
 export interface RbacSubjectDto {
@@ -130,12 +139,16 @@ function mapConditions(raw: unknown) {
 
 function mapRules(raw: unknown): RbacRuleDto[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map((r: AnyRec) => ({
-    apiGroups: Array.isArray(r?.apiGroups) ? r.apiGroups.map(String) : [],
-    resources: Array.isArray(r?.resources) ? r.resources.map(String) : [],
-    resourceNames: Array.isArray(r?.resourceNames) ? r.resourceNames.map(String) : [],
-    verbs: Array.isArray(r?.verbs) ? r.verbs.map(String) : []
-  }));
+  return raw.map((r: AnyRec) => {
+    const nonRes = r?.nonResourceURLs ?? r?.nonResourceUrls;
+    return {
+      apiGroups: Array.isArray(r?.apiGroups) ? r.apiGroups.map(String) : [],
+      resources: Array.isArray(r?.resources) ? r.resources.map(String) : [],
+      resourceNames: Array.isArray(r?.resourceNames) ? r.resourceNames.map(String) : [],
+      nonResourceURLs: Array.isArray(nonRes) ? nonRes.map(String) : undefined,
+      verbs: Array.isArray(r?.verbs) ? r.verbs.map(String) : []
+    };
+  });
 }
 
 function mapSubjects(raw: unknown): RbacSubjectDto[] {
@@ -251,7 +264,8 @@ export function mapClusterRoleDto(raw: unknown): ClusterRoleItem {
   const base = mapGenericK8sItem(raw);
   const o = (raw || {}) as AnyRec;
   const rules = mapRules(o.rules);
-  return { ...base, kind: "ClusterRole", ruleCount: Number(o.ruleCount ?? rules.length), rules };
+  const agg = o.aggregationRule && typeof o.aggregationRule === "object" ? o.aggregationRule : null;
+  return { ...base, kind: "ClusterRole", ruleCount: Number(o.ruleCount ?? rules.length), rules, aggregationRule: agg };
 }
 
 export function mapRoleBindingDto(raw: unknown): RoleBindingItem {

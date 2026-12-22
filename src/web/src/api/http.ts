@@ -13,6 +13,7 @@ export class ApiError extends Error {
   errorCode: string;
   detail: string;
   correlationId?: string;
+  k8sDenial?: ProblemDetails["k8sDenial"];
   payload?: ApiProblemPayload;
 
   constructor(problem: ApiProblemPayload) {
@@ -23,6 +24,7 @@ export class ApiError extends Error {
     this.errorCode = problem.errorCode || `HTTP_${problem.status}`;
     this.detail = detail;
     this.correlationId = problem.correlationId;
+    this.k8sDenial = problem.k8sDenial;
     this.payload = problem;
   }
 }

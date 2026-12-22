@@ -13,6 +13,7 @@ public static class AuditActions
     public const string UserUpdate = "user_update";
     public const string UserDelete = "user_delete";
     public const string GroupCreate = "group_create";
+    public const string GroupUpdate = "group_update";
     public const string GroupDelete = "group_delete";
     public const string ReadDenied = "read_denied";
 
@@ -35,4 +36,8 @@ public static class AuditActions
     public const string Delete = "delete";
     public const string ExecStart = "exec_start";
     public const string ExecEnd = "exec_end";
+
+    public const string RbacCreate = "rbac_create";
+    public const string RbacUpdate = "rbac_update";
+    public const string RbacGrant = "rbac_grant";
 }

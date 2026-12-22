@@ -13,6 +13,7 @@ import {
   type LeaseItem,
   type PriorityClassItem
 } from "@/api/policyRbac";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useAppStore } from "@/store/useAppStore";
 import { ResourceListShell, useResourceListQuery } from "@/components/k8s";
 import { Badge } from "@/components/ui/Badge";
@@ -104,6 +105,9 @@ export function PriorityClassDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { addToast } = useAppStore();
+  const pcCaps = useCapabilities();
+  const canUpdatePc = pcCaps.canCluster("priorityclasses", "update");
+  const canDeletePc = pcCaps.canCluster("priorityclasses", "delete");
 
   const pcQuery = useQuery({ queryKey: ["priorityclass", name], queryFn: () => getPriorityClass(name!), enabled: Boolean(name), retry: false });
   const yamlQuery = useQuery({ queryKey: ["resource-yaml", "priorityclass", name], queryFn: () => velaApi.getResourceYaml("priorityclass", name!), enabled: Boolean(name), retry: false });
@@ -127,7 +131,7 @@ export function PriorityClassDetailPage() {
           <h1 className="text-[21px] font-bold mono">{pc.name}</h1>
           {pc.globalDefault && <Badge tone="ok">{t("clusterExt.globalDefault")}</Badge>}
         </div>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>
+        {canDeletePc && <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>}
       </div>
       <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
       <div className="tab-panel-fill">
@@ -144,7 +148,7 @@ export function PriorityClassDetailPage() {
             </div>
           </div>
         ) : (
-          <YamlEditorPanel kind="priorityclass" name={pc.name} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? pc.resourceVersion} generation={yamlQuery.data?.generation} onApplied={() => { void pcQuery.refetch(); void yamlQuery.refetch(); }} />
+          <YamlEditorPanel kind="priorityclass" name={pc.name} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? pc.resourceVersion} generation={yamlQuery.data?.generation} readOnly={!canUpdatePc} onApplied={() => { void pcQuery.refetch(); void yamlQuery.refetch(); }} />
         )}
       </div>
       <ConfirmDeleteDialog
@@ -252,6 +256,9 @@ export function LeaseDetailPage() {
   const queryClient = useQueryClient();
   const { activeNs, addToast } = useAppStore();
   const resolvedNs = ns || (activeNs !== "ALL" ? activeNs : "default");
+  const leaseCaps = useCapabilities(resolvedNs);
+  const canUpdateLease = leaseCaps.canNamespaced("leases", "update");
+  const canDeleteLease = leaseCaps.canNamespaced("leases", "delete");
 
   const leaseQuery = useQuery({ queryKey: ["lease", resolvedNs, name], queryFn: () => getLease(resolvedNs, name!), enabled: Boolean(name), retry: false });
   const yamlQuery = useQuery({ queryKey: ["resource-yaml", "lease", resolvedNs, name], queryFn: () => velaApi.getResourceYaml("lease", name!, resolvedNs), enabled: Boolean(name), retry: false });
@@ -273,7 +280,7 @@ export function LeaseDetailPage() {
       </div>
       <div className="flex items-center justify-between mb-2 shrink-0 flex-wrap gap-2">
         <h1 className="text-[21px] font-bold mono">{lease.name}</h1>
-        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>
+        {canDeleteLease && <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>{t("common.delete")}</Button>}
       </div>
       <Tabs value={tab} onChange={setTab} items={[{ id: "overview", label: t("common.overview").toUpperCase() }, { id: "yaml", label: t("common.yaml").toUpperCase() }]} />
       <div className="tab-panel-fill">
@@ -290,7 +297,7 @@ export function LeaseDetailPage() {
             </div>
           </div>
         ) : (
-          <YamlEditorPanel kind="lease" name={lease.name} namespace={leaseNs} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? lease.resourceVersion} generation={yamlQuery.data?.generation} onApplied={() => { void leaseQuery.refetch(); void yamlQuery.refetch(); }} />
+          <YamlEditorPanel kind="lease" name={lease.name} namespace={leaseNs} initialYaml={yamlQuery.data?.yaml || ""} resourceVersion={yamlQuery.data?.resourceVersion ?? lease.resourceVersion} generation={yamlQuery.data?.generation} readOnly={!canUpdateLease} onApplied={() => { void leaseQuery.refetch(); void yamlQuery.refetch(); }} />
         )}
       </div>
       <ConfirmDeleteDialog
